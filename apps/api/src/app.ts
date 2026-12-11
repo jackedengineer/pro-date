@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import type {
+  ApiErrorDetail,
   ApiErrorResponse,
-  CompleteProfilePromptsRequest,
-  CompleteProfilePhotosRequest,
-  CreateProfilePhotoRequest,
   AccountDeletionResponse,
   CurrentUserResponse,
   HeightUpdate,
@@ -34,12 +32,7 @@ import {
   ProfilePhotoMinimumError,
 } from '@pro-date/database';
 import cors from 'cors';
-import express, {
-  type ErrorRequestHandler,
-  type Request,
-  type RequestHandler,
-  type Response,
-} from 'express';
+import express, { type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import pinoHttp from 'pino-http';
@@ -62,6 +55,7 @@ import {
 import type { ProfilePromptService } from './profile/profile-prompt-service.js';
 import type { ProfilePublicationService } from './profile/profile-publication-service.js';
 import type { AccountDeletionService } from './account/account-deletion-service.js';
+import { ApiError, parseInput } from './http.js';
 import { createRateLimiter, type RateLimit } from './rate-limiter.js';
 
 type ReadinessStatus = 'up' | 'down';
@@ -88,6 +82,8 @@ export interface CurrentUserRecord {
 
 export type ProfileCheckpointRecord = ProfileResponse['data'];
 
+type SaveProfileSection<T> = (userId: string, value: T) => Promise<ProfileCheckpointRecord>;
+
 export interface ApiAppOptions {
   notificationPreferences?: NotificationPreferencesOptions;
   notificationDevices?: NotificationDevicesOptions;
@@ -108,53 +104,94 @@ export interface ApiAppOptions {
   /** Per-member budget for signed Cloudinary upload intents. */
   uploadIntentLimit?: RateLimit;
   resolveClerkSubject?: (request: Request) => string | null;
-  saveProfileDisplayName?: (
-    userId: string,
-    displayName: string,
-  ) => Promise<ProfileCheckpointRecord>;
-  saveProfileBirthDate?: (userId: string, birthDate: string) => Promise<ProfileCheckpointRecord>;
-  saveProfileHeight?: (userId: string, height: HeightUpdate) => Promise<ProfileCheckpointRecord>;
-  saveProfileIdentity?: (
-    userId: string,
-    identity: IdentityUpdate,
-  ) => Promise<ProfileCheckpointRecord>;
-  saveProfileLocation?: (
-    userId: string,
-    location: LocationUpdate,
-  ) => Promise<ProfileCheckpointRecord>;
-  saveProfilePreferences?: (
-    userId: string,
-    preferences: PreferencesUpdate,
-  ) => Promise<ProfileCheckpointRecord>;
+  saveProfileDisplayName?: SaveProfileSection<string>;
+  saveProfileBirthDate?: SaveProfileSection<string>;
+  saveProfileHeight?: SaveProfileSection<HeightUpdate>;
+  saveProfileIdentity?: SaveProfileSection<IdentityUpdate>;
+  saveProfileLocation?: SaveProfileSection<LocationUpdate>;
+  saveProfilePreferences?: SaveProfileSection<PreferencesUpdate>;
 }
 
-function areChecksHealthy(checks: ReadinessChecks): checks is Record<string, 'up'> {
-  return Object.values(checks).every((status) => status === 'up');
-}
+const profileFieldMessages: Record<string, string> = {
+  displayName: 'Your name must be between 2 and 40 characters.',
+  birthDate: 'Enter a valid birthday.',
+  identity: 'Check your identity and pronoun details.',
+  preferences: 'Choose who you want to meet and what you are looking for.',
+  location: 'We could not use that location.',
+  height: 'Choose a height between 120 and 230 cm.',
+};
 
-function isMalformedJsonError(error: unknown): error is SyntaxError & { type: string } {
-  return (
-    error instanceof SyntaxError &&
-    'type' in error &&
-    typeof error.type === 'string' &&
-    error.type === 'entity.parse.failed'
-  );
+const missingSectionMessages = {
+  BASICS: 'Complete your profile basics before publishing.',
+  PHOTOS: 'Complete your profile photos before publishing.',
+  PROMPTS: 'Complete your profile prompts before publishing.',
+} as const;
+
+const invalidProfile = (details: ApiErrorDetail[]) =>
+  new ApiError(422, 'VALIDATION_ERROR', 'Check the highlighted profile fields.', details);
+
+/** The rejection a client may see for a known failure, or null for an unexpected one. */
+function toApiError(error: unknown): ApiError | null {
+  if (error instanceof ApiError) return error;
+  if (error instanceof DiscoveryError) return new ApiError(error.status, error.code, error.message);
+  if (error instanceof ProfilePhotoProviderError)
+    return new ApiError(
+      422,
+      'VALIDATION_ERROR',
+      error.code === 'INVALID_UPLOAD_PROOF'
+        ? 'We could not verify that upload.'
+        : 'Use a JPEG photo under 10 MB with both edges at least 600 px.',
+    );
+  if (error instanceof ProfilePhotoMinimumError)
+    return new ApiError(
+      409,
+      'PROFILE_PHOTOS_REQUIRED',
+      'Your live profile needs at least four photos. Add another before removing this one.',
+    );
+  if (error instanceof ProfilePhotoSlotConflictError)
+    return new ApiError(
+      409,
+      'CONFLICT',
+      'That photo slot changed. Reload your draft and try again.',
+    );
+  if (error instanceof ProfileIncompleteError)
+    return new ApiError(
+      409,
+      'PROFILE_INCOMPLETE',
+      'Complete the missing profile sections before publishing.',
+      error.missingSections.map((section) => ({
+        code: 'missing_section',
+        message: missingSectionMessages[section],
+        path: section,
+      })),
+    );
+  // body-parser's known errors are client rejections, not server faults.
+  // https://expressjs.com/en/resources/middleware/body-parser.html#request-entity-too-large
+  const type = typeof error === 'object' && error !== null && 'type' in error ? error.type : null;
+  if (type === 'entity.too.large')
+    return new ApiError(413, 'PAYLOAD_TOO_LARGE', 'The request body is too large.');
+  if (type === 'entity.parse.failed')
+    return new ApiError(400, 'MALFORMED_JSON', 'The request body must contain valid JSON.');
+  return null;
 }
 
 function getRequestId(request: Request): string {
-  if (typeof request.id === 'string') {
-    return request.id;
-  }
-
-  if (typeof request.id === 'number') {
-    return request.id.toString();
-  }
-
+  if (typeof request.id === 'string') return request.id;
+  if (typeof request.id === 'number') return request.id.toString();
   throw new TypeError('Request ID must be a string or number.');
 }
 
+function requireStep(user: CurrentUserRecord, step: OnboardingStep) {
+  if (onboardingStepRank[user.onboardingStep] < onboardingStepRank[step])
+    throw new ApiError(
+      409,
+      'ONBOARDING_STEP_REQUIRED',
+      'Complete the earlier profile steps first.',
+    );
+}
+
 /** Enough for a full profile plus retries; each intent is a signed, billable upload slot. */
-export const defaultUploadIntentLimit: RateLimit = { burst: 12, refillPerMinute: 2 };
+const defaultUploadIntentLimit: RateLimit = { burst: 12, refillPerMinute: 2 };
 
 export function createApiApp(options: ApiAppOptions = {}) {
   const clock = options.clock ?? (() => new Date());
@@ -166,42 +203,48 @@ export function createApiApp(options: ApiAppOptions = {}) {
     options.findOrCreateCurrentUser ??
     (() => Promise.reject(new Error('Current-user persistence is not configured.')));
   const logger = options.logger ?? createLogger();
-  const profilePhotoService = options.profilePhotoService;
-  const accountDeletionService = options.accountDeletionService;
-  const profilePublicationService = options.profilePublicationService;
-  const profilePromptService = options.profilePromptService;
   const readinessCheck = options.readinessCheck ?? (() => Promise.resolve({ application: 'up' }));
   const requestId = options.requestId ?? randomUUID;
-  const resolveClerkSubject = options.resolveClerkSubject ?? (() => null);
-  const saveProfileDisplayName =
-    options.saveProfileDisplayName ??
-    (() => Promise.reject(new Error('Profile persistence is not configured.')));
-  const saveProfileBirthDate =
-    options.saveProfileBirthDate ??
-    (() => Promise.reject(new Error('Profile persistence is not configured.')));
-  const saveProfileHeight =
-    options.saveProfileHeight ??
-    (() => Promise.reject(new Error('Profile persistence is not configured.')));
-  const saveProfileIdentity =
-    options.saveProfileIdentity ??
-    (() => Promise.reject(new Error('Profile persistence is not configured.')));
-  const saveProfileLocation =
-    options.saveProfileLocation ??
-    (() => Promise.reject(new Error('Profile persistence is not configured.')));
-  const saveProfilePreferences =
-    options.saveProfilePreferences ??
-    (() => Promise.reject(new Error('Profile persistence is not configured.')));
   const app = express();
+
+  const requireSubject = (request: Request) => {
+    const subject = options.resolveClerkSubject?.(request);
+    if (!subject) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication is required.');
+    return subject;
+  };
+
+  /** The signed-in member, once they have reached `step` and the service behind a route exists. */
+  async function authorize<S>(
+    request: Request,
+    step: OnboardingStep,
+    service: S | undefined,
+    unavailable: { code: string; message: string },
+  ) {
+    const user = await findOrCreateCurrentUser(requireSubject(request));
+    requireStep(user, step);
+    if (service === undefined) throw new ApiError(503, unavailable.code, unavailable.message);
+    return { user, service };
+  }
+  const photoAccess = (request: Request) =>
+    authorize(request, 'PHOTOS', options.profilePhotoService, {
+      code: 'MEDIA_UNAVAILABLE',
+      message: 'Photo uploads are not configured yet.',
+    });
+  const promptAccess = (request: Request) =>
+    authorize(request, 'PROMPTS', options.profilePromptService, {
+      code: 'PROFILE_UNAVAILABLE',
+      message: 'Profile prompts are not configured yet.',
+    });
+  const publicationAccess = (request: Request) =>
+    authorize(request, 'REVIEW', options.profilePublicationService, {
+      code: 'PROFILE_UNAVAILABLE',
+      message: 'Profile review is not configured yet.',
+    });
 
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(cors({ origin: false }));
-  app.use(
-    pinoHttp({
-      genReqId: () => requestId(),
-      logger,
-    }),
-  );
+  app.use(pinoHttp({ genReqId: () => requestId(), logger }));
   app.use((request, response, next) => {
     response.setHeader('x-request-id', getRequestId(request));
     next();
@@ -213,768 +256,258 @@ export function createApiApp(options: ApiAppOptions = {}) {
   }
 
   app.get('/health/live', (request, response) => {
-    const body = {
+    response.json({
       requestId: getRequestId(request),
       service: 'api',
       status: 'ok',
       timestamp: clock().toISOString(),
-    } satisfies HealthResponse;
-
-    response.status(200).json(body);
+    } satisfies HealthResponse);
   });
 
   app.get('/health/ready', async (request, response) => {
-    try {
-      const checks = await readinessCheck();
-
-      if (areChecksHealthy(checks)) {
-        const body = {
-          checks,
-          requestId: getRequestId(request),
-          service: 'api',
-          status: 'ok',
-          timestamp: clock().toISOString(),
-        } satisfies HealthResponse;
-
-        response.status(200).json(body);
-        return;
-      }
-
-      const body = {
-        checks,
-        requestId: getRequestId(request),
-        service: 'api',
-        status: 'unavailable',
-        timestamp: clock().toISOString(),
-      } satisfies HealthResponse;
-
-      response.status(503).json(body);
-    } catch (error: unknown) {
+    const checks = await readinessCheck().catch((error: unknown): ReadinessChecks => {
       request.log.warn({ error: describeError(error) }, 'Readiness check failed');
+      return { application: 'down' };
+    });
+    const healthy = Object.values(checks).every((status) => status === 'up');
 
-      const body = {
-        checks: { application: 'down' },
-        requestId: getRequestId(request),
-        service: 'api',
-        status: 'unavailable',
-        timestamp: clock().toISOString(),
-      } satisfies HealthResponse;
-
-      response.status(503).json(body);
-    }
+    response.status(healthy ? 200 : 503).json({
+      checks,
+      requestId: getRequestId(request),
+      service: 'api',
+      status: healthy ? 'ok' : 'unavailable',
+      timestamp: clock().toISOString(),
+    });
   });
 
   // Both stores require that a member can delete their account, and its data, from the app.
   app.delete('/v1/users/me', async (request, response) => {
-    const clerkSubject = resolveClerkSubject(request);
+    const subject = requireSubject(request);
+    if (options.accountDeletionService === undefined)
+      throw new ApiError(
+        503,
+        'ACCOUNT_DELETION_UNAVAILABLE',
+        'Account deletion is not available right now. Try again shortly.',
+      );
 
-    if (clerkSubject === null || clerkSubject.length === 0) {
-      const body = {
-        error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(401).json(body);
-      return;
-    }
-
-    if (accountDeletionService === undefined) {
-      const body = {
-        error: {
-          code: 'ACCOUNT_DELETION_UNAVAILABLE',
-          message: 'Account deletion is not available right now. Try again shortly.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(503).json(body);
-      return;
-    }
-
-    const body = {
-      data: await accountDeletionService.deleteAccount(clerkSubject),
+    response.json({
+      data: await options.accountDeletionService.deleteAccount(subject),
       requestId: getRequestId(request),
-    } satisfies AccountDeletionResponse;
-
-    response.status(200).json(body);
+    } satisfies AccountDeletionResponse);
   });
 
   app.put('/v1/users/me', async (request, response) => {
-    const clerkSubject = resolveClerkSubject(request);
-
-    if (clerkSubject === null || clerkSubject.length === 0) {
-      const body = {
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Authentication is required.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(401).json(body);
-      return;
-    }
-
-    const currentUser = await findOrCreateCurrentUser(clerkSubject);
-    const body = {
-      data: currentUser,
+    response.json({
+      data: await findOrCreateCurrentUser(requireSubject(request)),
       requestId: getRequestId(request),
-    } satisfies CurrentUserResponse;
-
-    response.status(200).json(body);
+    } satisfies CurrentUserResponse);
   });
 
   app.patch('/v1/users/me/profile', async (request, response) => {
-    const clerkSubject = resolveClerkSubject(request);
-
-    if (clerkSubject === null || clerkSubject.length === 0) {
-      const body = {
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Authentication is required.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(401).json(body);
-      return;
-    }
-
+    const subject = requireSubject(request);
     const input = updateProfileRequestSchema.safeParse(request.body);
 
-    if (!input.success) {
-      const body = {
-        error: {
-          code: 'VALIDATION_ERROR',
-          details: input.error.issues.map((issue) => ({
-            code: issue.code,
-            message:
-              issue.path[0] === 'displayName'
-                ? 'Your name must be between 2 and 40 characters.'
-                : issue.path[0] === 'birthDate'
-                  ? 'Enter a valid birthday.'
-                  : issue.path[0] === 'identity'
-                    ? 'Check your identity and pronoun details.'
-                    : issue.path[0] === 'preferences'
-                      ? 'Choose who you want to meet and what you are looking for.'
-                      : issue.path[0] === 'location'
-                        ? 'We could not use that location.'
-                        : issue.path[0] === 'height'
-                          ? 'Choose a height between 120 and 230 cm.'
-                          : 'This profile field is not supported.',
-            path: issue.path.join('.') || 'profile',
-          })),
-          message: 'Check the highlighted profile fields.',
+    if (!input.success)
+      throw invalidProfile(
+        input.error.issues.map((issue) => ({
+          code: issue.code,
+          message:
+            profileFieldMessages[String(issue.path[0])] ?? 'This profile field is not supported.',
+          path: issue.path.join('.') || 'profile',
+        })),
+      );
+
+    const { birthDate, displayName, height, identity, location, preferences } = input.data;
+    if (birthDate !== undefined && !isAtLeastAge(birthDate, clock().toISOString().slice(0, 10), 18))
+      throw invalidProfile([
+        {
+          code: 'too_young',
+          message: 'You must be 18 or older to use Merge.',
+          path: 'birthDate',
         },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
+      ]);
 
-      response.status(422).json(body);
-      return;
-    }
+    const user = await findOrCreateCurrentUser(subject);
+    const section = <T>(
+      step: OnboardingStep,
+      value: T | undefined,
+      save: SaveProfileSection<T> = () =>
+        Promise.reject(new Error('Profile persistence is not configured.')),
+    ) => (value === undefined ? undefined : { step, save: () => save(user.id, value) });
+    const update =
+      section('NAME', displayName, options.saveProfileDisplayName) ??
+      section('BIRTHDAY', birthDate, options.saveProfileBirthDate) ??
+      section('IDENTITY', identity, options.saveProfileIdentity) ??
+      section('PREFERENCES', preferences, options.saveProfilePreferences) ??
+      section('LOCATION', location, options.saveProfileLocation) ??
+      section('DETAILS', height, options.saveProfileHeight);
 
-    if (
-      input.data.birthDate !== undefined &&
-      !isAtLeastAge(input.data.birthDate, clock().toISOString().slice(0, 10), 18)
-    ) {
-      const body = {
-        error: {
-          code: 'VALIDATION_ERROR',
-          details: [
-            {
-              code: 'too_young',
-              message: 'You must be 18 or older to use Merge.',
-              path: 'birthDate',
-            },
-          ],
-          message: 'Check the highlighted profile fields.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(422).json(body);
-      return;
-    }
-
-    const currentUser = await findOrCreateCurrentUser(clerkSubject);
-    let requiredStep: OnboardingStep;
-    let saveProfileSection: () => Promise<ProfileCheckpointRecord>;
-
-    if (input.data.displayName !== undefined) {
-      const { displayName } = input.data;
-      requiredStep = 'NAME';
-      saveProfileSection = () => saveProfileDisplayName(currentUser.id, displayName);
-    } else if (input.data.birthDate !== undefined) {
-      const { birthDate } = input.data;
-      requiredStep = 'BIRTHDAY';
-      saveProfileSection = () => saveProfileBirthDate(currentUser.id, birthDate);
-    } else if (input.data.identity !== undefined) {
-      const { identity } = input.data;
-      requiredStep = 'IDENTITY';
-      saveProfileSection = () => saveProfileIdentity(currentUser.id, identity);
-    } else if (input.data.preferences !== undefined) {
-      const { preferences } = input.data;
-      requiredStep = 'PREFERENCES';
-      saveProfileSection = () => saveProfilePreferences(currentUser.id, preferences);
-    } else if (input.data.location !== undefined) {
-      const { location } = input.data;
-      requiredStep = 'LOCATION';
-      saveProfileSection = () => saveProfileLocation(currentUser.id, location);
-    } else if (input.data.height !== undefined) {
-      const { height } = input.data;
-      requiredStep = 'DETAILS';
-      saveProfileSection = () => saveProfileHeight(currentUser.id, height);
-    } else {
+    if (update === undefined)
       throw new Error('The validated profile update did not contain a supported field.');
-    }
+    requireStep(user, update.step);
 
-    if (onboardingStepRank[currentUser.onboardingStep] < onboardingStepRank[requiredStep]) {
-      const body = {
-        error: {
-          code: 'ONBOARDING_STEP_REQUIRED',
-          message: 'Complete the earlier profile steps first.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return;
-    }
-
-    const profile = await saveProfileSection();
-    const body = {
-      data: profile,
+    response.json({
+      data: await update.save(),
       requestId: getRequestId(request),
-    } satisfies ProfileResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfileResponse);
   });
 
-  async function resolveProfilePhotoUser(
-    request: Request,
-    response: Response,
-  ): Promise<CurrentUserRecord | null> {
-    const clerkSubject = resolveClerkSubject(request);
-
-    if (clerkSubject === null || clerkSubject.length === 0) {
-      const body = {
-        error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(401).json(body);
-      return null;
-    }
-
-    const currentUser = await findOrCreateCurrentUser(clerkSubject);
-
-    if (onboardingStepRank[currentUser.onboardingStep] < onboardingStepRank.PHOTOS) {
-      const body = {
-        error: {
-          code: 'ONBOARDING_STEP_REQUIRED',
-          message: 'Complete the earlier profile steps first.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return null;
-    }
-
-    if (profilePhotoService === undefined) {
-      const body = {
-        error: {
-          code: 'MEDIA_UNAVAILABLE',
-          message: 'Photo uploads are not configured yet.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(503).json(body);
-      return null;
-    }
-
-    return currentUser;
-  }
-
   app.get('/v1/users/me/profile-photos', async (request, response) => {
-    const currentUser = await resolveProfilePhotoUser(request, response);
+    const { user, service } = await photoAccess(request);
 
-    if (currentUser === null || profilePhotoService === undefined) {
-      return;
-    }
-
-    const body = {
-      data: await profilePhotoService.list(currentUser.id),
-      onboardingStep: currentUser.onboardingStep,
+    response.json({
+      data: await service.list(user.id),
+      onboardingStep: user.onboardingStep,
       requestId: getRequestId(request),
-    } satisfies ProfilePhotoListResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfilePhotoListResponse);
   });
 
   app.post('/v1/users/me/profile-photo-upload-intents', async (request, response) => {
-    const currentUser = await resolveProfilePhotoUser(request, response);
-
-    if (currentUser === null || profilePhotoService === undefined) {
-      return;
-    }
-
-    const decision = uploadIntents.take(currentUser.id);
+    const { user, service } = await photoAccess(request);
+    const decision = uploadIntents.take(user.id);
 
     if (!decision.allowed) {
-      const body = {
-        error: {
-          code: 'RATE_LIMITED',
-          message: 'You’ve added a lot of photos quickly. Wait a minute and try again.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
       response.setHeader('Retry-After', Math.ceil(decision.retryAfterMs / 1000).toString());
-      response.status(429).json(body);
-      return;
+      throw new ApiError(
+        429,
+        'RATE_LIMITED',
+        'You’ve added a lot of photos quickly. Wait a minute and try again.',
+      );
     }
 
-    const body = {
-      data: profilePhotoService.createUploadIntent(currentUser.id),
+    response.status(201).json({
+      data: service.createUploadIntent(user.id),
       requestId: getRequestId(request),
-    } satisfies ProfilePhotoUploadIntentResponse;
-
-    response.status(201).json(body);
+    } satisfies ProfilePhotoUploadIntentResponse);
   });
 
   app.post('/v1/users/me/profile-photos', async (request, response) => {
-    const currentUser = await resolveProfilePhotoUser(request, response);
+    const { user, service } = await photoAccess(request);
+    const upload = parseInput(
+      createProfilePhotoRequestSchema,
+      request.body,
+      'The uploaded photo proof is invalid.',
+    );
 
-    if (currentUser === null || profilePhotoService === undefined) {
-      return;
-    }
-
-    const input = createProfilePhotoRequestSchema.safeParse(request.body);
-
-    if (!input.success) {
-      const body = {
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'The uploaded photo proof is invalid.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(422).json(body);
-      return;
-    }
-
-    const upload: CreateProfilePhotoRequest = input.data;
-    const body = {
-      data: await profilePhotoService.add(currentUser.id, upload),
-      onboardingStep: currentUser.onboardingStep,
+    response.status(201).json({
+      data: await service.add(user.id, upload),
+      onboardingStep: user.onboardingStep,
       requestId: getRequestId(request),
-    } satisfies ProfilePhotoListResponse;
-
-    response.status(201).json(body);
+    } satisfies ProfilePhotoListResponse);
   });
 
   app.put('/v1/users/me/profile-photos', async (request, response) => {
-    const currentUser = await resolveProfilePhotoUser(request, response);
+    const { user, service } = await photoAccess(request);
+    const { photoIds } = parseInput(
+      completeProfilePhotosRequestSchema,
+      request.body,
+      'Add at least four different photos before continuing.',
+    );
+    const { onboardingStep, photos } = await service.complete(user.id, photoIds);
 
-    if (currentUser === null || profilePhotoService === undefined) {
-      return;
-    }
-
-    const input = completeProfilePhotosRequestSchema.safeParse(request.body);
-
-    if (!input.success) {
-      const body = {
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Add at least four different photos before continuing.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(422).json(body);
-      return;
-    }
-
-    const update: CompleteProfilePhotosRequest = input.data;
-    const result = await profilePhotoService.complete(currentUser.id, update.photoIds);
-    const body = {
-      data: result.photos,
-      onboardingStep: result.onboardingStep,
+    response.json({
+      data: photos,
+      onboardingStep,
       requestId: getRequestId(request),
-    } satisfies ProfilePhotoListResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfilePhotoListResponse);
   });
 
   app.delete('/v1/users/me/profile-photos/:photoId', async (request, response) => {
-    const currentUser = await resolveProfilePhotoUser(request, response);
+    const { user, service } = await photoAccess(request);
+    const photoId = parseInput(
+      profilePhotoIdSchema,
+      request.params.photoId,
+      'The profile photo ID is invalid.',
+    );
+    const photos = await service.remove(user.id, photoId);
+    if (photos === null) throw new ApiError(404, 'NOT_FOUND', 'That profile photo was not found.');
 
-    if (currentUser === null || profilePhotoService === undefined) return;
-
-    const photoId = profilePhotoIdSchema.safeParse(request.params.photoId);
-
-    if (!photoId.success) {
-      const body = {
-        error: { code: 'VALIDATION_ERROR', message: 'The profile photo ID is invalid.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(422).json(body);
-      return;
-    }
-
-    const photos = await profilePhotoService.remove(currentUser.id, photoId.data);
-
-    if (photos === null) {
-      const body = {
-        error: { code: 'NOT_FOUND', message: 'That profile photo was not found.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(404).json(body);
-      return;
-    }
-
-    const body = {
+    response.json({
       data: photos,
-      onboardingStep: currentUser.onboardingStep,
+      onboardingStep: user.onboardingStep,
       requestId: getRequestId(request),
-    } satisfies ProfilePhotoListResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfilePhotoListResponse);
   });
 
-  async function resolveProfilePromptUser(
-    request: Request,
-    response: Response,
-  ): Promise<CurrentUserRecord | null> {
-    const clerkSubject = resolveClerkSubject(request);
-
-    if (clerkSubject === null || clerkSubject.length === 0) {
-      const body = {
-        error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(401).json(body);
-      return null;
-    }
-
-    const currentUser = await findOrCreateCurrentUser(clerkSubject);
-
-    if (onboardingStepRank[currentUser.onboardingStep] < onboardingStepRank.PROMPTS) {
-      const body = {
-        error: {
-          code: 'ONBOARDING_STEP_REQUIRED',
-          message: 'Complete the earlier profile steps first.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return null;
-    }
-
-    if (profilePromptService === undefined) {
-      const body = {
-        error: {
-          code: 'PROFILE_UNAVAILABLE',
-          message: 'Profile prompts are not configured yet.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(503).json(body);
-      return null;
-    }
-
-    return currentUser;
-  }
-
   app.get('/v1/users/me/profile-prompts', async (request, response) => {
-    const currentUser = await resolveProfilePromptUser(request, response);
+    const { user, service } = await promptAccess(request);
 
-    if (currentUser === null || profilePromptService === undefined) return;
-
-    const body = {
-      data: await profilePromptService.list(currentUser.id),
-      onboardingStep: currentUser.onboardingStep,
+    response.json({
+      data: await service.list(user.id),
+      onboardingStep: user.onboardingStep,
       requestId: getRequestId(request),
-    } satisfies ProfilePromptListResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfilePromptListResponse);
   });
 
   app.put('/v1/users/me/profile-prompts', async (request, response) => {
-    const currentUser = await resolveProfilePromptUser(request, response);
+    const { user, service } = await promptAccess(request);
+    const { prompts } = parseInput(
+      completeProfilePromptsRequestSchema,
+      request.body,
+      'Choose three different prompts and answer each with at least five words or 30 characters.',
+    );
+    const { answers, onboardingStep } = await service.complete(user.id, prompts);
 
-    if (currentUser === null || profilePromptService === undefined) return;
-
-    const input = completeProfilePromptsRequestSchema.safeParse(request.body);
-
-    if (!input.success) {
-      const body = {
-        error: {
-          code: 'VALIDATION_ERROR',
-          message:
-            'Choose three different prompts and answer each with at least five words or 30 characters.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(422).json(body);
-      return;
-    }
-
-    const update: CompleteProfilePromptsRequest = input.data;
-    const result = await profilePromptService.complete(currentUser.id, update.prompts);
-    const body = {
-      data: result.answers,
-      onboardingStep: result.onboardingStep,
+    response.json({
+      data: answers,
+      onboardingStep,
       requestId: getRequestId(request),
-    } satisfies ProfilePromptListResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfilePromptListResponse);
   });
 
-  async function resolveProfilePublicationUser(
-    request: Request,
-    response: Response,
-  ): Promise<CurrentUserRecord | null> {
-    const clerkSubject = resolveClerkSubject(request);
-
-    if (clerkSubject === null || clerkSubject.length === 0) {
-      const body = {
-        error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(401).json(body);
-      return null;
-    }
-
-    const currentUser = await findOrCreateCurrentUser(clerkSubject);
-
-    if (onboardingStepRank[currentUser.onboardingStep] < onboardingStepRank.REVIEW) {
-      const body = {
-        error: {
-          code: 'ONBOARDING_STEP_REQUIRED',
-          message: 'Complete the earlier profile steps first.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return null;
-    }
-
-    if (profilePublicationService === undefined) {
-      const body = {
-        error: {
-          code: 'PROFILE_UNAVAILABLE',
-          message: 'Profile review is not configured yet.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(503).json(body);
-      return null;
-    }
-
-    return currentUser;
-  }
-
   app.get('/v1/users/me/profile-review', async (request, response) => {
-    const currentUser = await resolveProfilePublicationUser(request, response);
+    const { user, service } = await publicationAccess(request);
 
-    if (currentUser === null || profilePublicationService === undefined) return;
-
-    const body = {
-      data: await profilePublicationService.get(currentUser.id),
+    response.json({
+      data: await service.get(user.id),
       requestId: getRequestId(request),
-    } satisfies ProfileReviewResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfileReviewResponse);
   });
 
   app.put('/v1/users/me/profile-publication', async (request, response) => {
-    const currentUser = await resolveProfilePublicationUser(request, response);
+    const { user, service } = await publicationAccess(request);
 
-    if (currentUser === null || profilePublicationService === undefined) return;
-
-    const body = {
-      data: await profilePublicationService.publish(currentUser.id),
+    response.json({
+      data: await service.publish(user.id),
       requestId: getRequestId(request),
-    } satisfies ProfileReviewResponse;
-
-    response.status(200).json(body);
+    } satisfies ProfileReviewResponse);
   });
 
+  const shared = { requireSubject, requestId: getRequestId };
+  const findCurrentUser = options.findCurrentUser ?? findOrCreateCurrentUser;
   app.use(
     '/v1',
     createDiscoveryRouter({
+      ...shared,
       service: options.discoveryService,
-      resolveClerkSubject,
       findOrCreateCurrentUser,
-      requestId: getRequestId,
     }),
-  );
-
-  app.use(
-    '/v1',
     createNotificationRouter({
+      ...shared,
       preferences: options.notificationPreferences,
       devices: options.notificationDevices,
-      resolveClerkSubject,
-      findCurrentUser: options.findCurrentUser ?? findOrCreateCurrentUser,
-      requestId: getRequestId,
+      findCurrentUser,
     }),
+    createMessagingRouter({ ...shared, service: options.messagingService, findCurrentUser }),
   );
 
-  app.use(
-    '/v1',
-    createMessagingRouter({
-      service: options.messagingService,
-      resolveClerkSubject,
-      findCurrentUser: options.findCurrentUser ?? findOrCreateCurrentUser,
-      requestId: getRequestId,
-    }),
-  );
-
-  app.use((request, response) => {
-    const body = {
-      error: {
-        code: 'NOT_FOUND',
-        message: 'The requested resource was not found.',
-      },
-      requestId: getRequestId(request),
-    } satisfies ApiErrorResponse;
-
-    response.status(404).json(body);
+  app.use(() => {
+    throw new ApiError(404, 'NOT_FOUND', 'The requested resource was not found.');
   });
 
   const errorHandler: ErrorRequestHandler = (error: unknown, request, response, next) => {
     void next;
-
-    // body-parser's known size-limit error is a client rejection, not a server fault.
-    // https://expressjs.com/en/resources/middleware/body-parser.html#request-entity-too-large
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'type' in error &&
-      error.type === 'entity.too.large'
-    ) {
-      response.status(413).json({
-        error: { code: 'PAYLOAD_TOO_LARGE', message: 'The request body is too large.' },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse);
-      return;
+    let rejection = toApiError(error);
+    if (rejection === null) {
+      request.log.error({ error: describeError(error) }, 'Unhandled request error');
+      rejection = new ApiError(500, 'INTERNAL_ERROR', 'Something went wrong.');
     }
+    const { code, details, message, status } = rejection;
 
-    if (isMalformedJsonError(error)) {
-      const body = {
-        error: {
-          code: 'MALFORMED_JSON',
-          message: 'The request body must contain valid JSON.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(400).json(body);
-      return;
-    }
-
-    if (error instanceof DiscoveryError) {
-      response.status(error.status).json({
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse);
-      return;
-    }
-
-    if (error instanceof ProfilePhotoProviderError) {
-      const body = {
-        error: {
-          code: 'VALIDATION_ERROR',
-          message:
-            error.code === 'INVALID_UPLOAD_PROOF'
-              ? 'We could not verify that upload.'
-              : 'Use a JPEG photo under 10 MB with both edges at least 600 px.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(422).json(body);
-      return;
-    }
-
-    if (error instanceof ProfilePhotoMinimumError) {
-      const body = {
-        error: {
-          code: 'PROFILE_PHOTOS_REQUIRED',
-          message:
-            'Your live profile needs at least four photos. Add another before removing this one.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return;
-    }
-
-    if (error instanceof ProfilePhotoSlotConflictError) {
-      const body = {
-        error: {
-          code: 'CONFLICT',
-          message: 'That photo slot changed. Reload your draft and try again.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return;
-    }
-
-    if (error instanceof ProfileIncompleteError) {
-      const sectionMessages = {
-        BASICS: 'Complete your profile basics before publishing.',
-        PHOTOS: 'Complete your profile photos before publishing.',
-        PROMPTS: 'Complete your profile prompts before publishing.',
-      } as const;
-      const body = {
-        error: {
-          code: 'PROFILE_INCOMPLETE',
-          details: error.missingSections.map((section) => ({
-            code: 'missing_section',
-            message: sectionMessages[section],
-            path: section,
-          })),
-          message: 'Complete the missing profile sections before publishing.',
-        },
-        requestId: getRequestId(request),
-      } satisfies ApiErrorResponse;
-
-      response.status(409).json(body);
-      return;
-    }
-
-    request.log.error({ error: describeError(error) }, 'Unhandled request error');
-
-    const body = {
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Something went wrong.',
-      },
+    response.status(status).json({
+      error: { code, ...(details === undefined ? {} : { details }), message },
       requestId: getRequestId(request),
-    } satisfies ApiErrorResponse;
-
-    response.status(500).json(body);
+    } satisfies ApiErrorResponse);
   };
 
   app.use(errorHandler);

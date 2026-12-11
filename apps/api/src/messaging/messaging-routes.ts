@@ -15,142 +15,109 @@ import {
   messageResponseSchema,
   sendMessageSchema,
 } from '@pro-date/contracts';
-import { DiscoveryError } from '@pro-date/database';
-import { Router, type Request } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import type { CurrentUserRecord } from '../app.js';
+import { ApiError, parseInput, viewerRoute, type RouterOptions } from '../http.js';
 import type { MessagingService } from './messaging-service.js';
 
-export function createMessagingRouter(options: {
-  service: MessagingService | undefined;
-  findCurrentUser: (subject: string) => Promise<CurrentUserRecord | null>;
-  resolveClerkSubject: (request: Request) => string | null;
-  requestId: (request: Request) => string;
-}) {
+const input = <T>(schema: z.ZodType<T>, value: unknown) =>
+  parseInput(schema, value, 'Check your message and try again.');
+
+export function createMessagingRouter(
+  options: RouterOptions & {
+    service: MessagingService | undefined;
+    findCurrentUser: (subject: string) => Promise<CurrentUserRecord | null>;
+  },
+) {
   const router = Router();
+  const route = viewerRoute(options);
+  // Routes below run only after this guard has checked that the service exists.
+  const service = options.service!;
   router.use('/conversations', async (request, response, next) => {
-    const subject = options.resolveClerkSubject(request);
-    if (subject === null || subject.length === 0) {
-      response.status(401).json({
-        error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
-        requestId: options.requestId(request),
-      });
-      return;
-    }
-    const viewer = await options.findCurrentUser(subject);
-    if (viewer === null || viewer.onboardingStatus !== 'COMPLETE') {
-      response.status(409).json({
-        error: {
-          code: 'ONBOARDING_STEP_REQUIRED',
-          message: 'Publish your profile before starting a conversation.',
-        },
-        requestId: options.requestId(request),
-      });
-      return;
-    }
-    if (options.service === undefined) {
-      response.status(503).json({
-        error: {
-          code: 'PROFILE_UNAVAILABLE',
-          message: 'Messaging is unavailable right now. Try again shortly.',
-        },
-        requestId: options.requestId(request),
-      });
-      return;
-    }
+    const viewer = await options.findCurrentUser(options.requireSubject(request));
+    if (viewer === null || viewer.onboardingStatus !== 'COMPLETE')
+      throw new ApiError(
+        409,
+        'ONBOARDING_STEP_REQUIRED',
+        'Publish your profile before starting a conversation.',
+      );
+    if (options.service === undefined)
+      throw new ApiError(
+        503,
+        'PROFILE_UNAVAILABLE',
+        'Messaging is unavailable right now. Try again shortly.',
+      );
     response.locals.viewerId = viewer.id;
     next();
   });
-  function input<T>(schema: z.ZodType<T>, value: unknown) {
-    const result = schema.safeParse(value);
-    if (!result.success)
-      throw new DiscoveryError('VALIDATION_ERROR', 422, 'Check your message and try again.');
-    return result.data;
-  }
-  router.get('/conversations', async (request, response) => {
-    const page = await options.service!.conversations(
-      response.locals.viewerId as string,
-      input(inboxQuerySchema, request.query),
-    );
-    response.json(
-      conversationsResponseSchema.parse({ ...page, requestId: options.requestId(request) }),
-    );
-  });
-  router.get('/conversations/:id', async (request, response) => {
-    const data = await options.service!.conversation(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-    );
-    response.json(
-      conversationResponseSchema.parse({ data, requestId: options.requestId(request) }),
-    );
-  });
-  router.get('/conversations/:id/capabilities', async (request, response) => {
-    const data = await options.service!.capabilities(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-    );
-    response.json(
-      chatCapabilitiesResponseSchema.parse({ data, requestId: options.requestId(request) }),
-    );
-  });
-  router.get('/conversations/:id/message-context', async (request, response) => {
-    const page = await options.service!.contexts(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-      input(messageContextQuerySchema, request.query).ids,
-    );
-    response.json(
-      messageContextResponseSchema.parse({ ...page, requestId: options.requestId(request) }),
-    );
-  });
-  router.get('/conversations/:id/interaction-changes', async (request, response) => {
-    const page = await options.service!.interactionChanges(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-      input(interactionChangesQuerySchema, request.query),
-    );
-    response.json(
-      interactionChangesResponseSchema.parse({ ...page, requestId: options.requestId(request) }),
-    );
-  });
-  router.put('/conversations/:id/messages/:messageId/reaction', async (request, response) => {
-    const data = await options.service!.setReaction(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-      input(z.uuid(), request.params.messageId),
-      input(setMessageReactionSchema, request.body),
-    );
-    response.json(
-      messageReactionResponseSchema.parse({ data, requestId: options.requestId(request) }),
-    );
-  });
-  router.get('/conversations/:id/messages', async (request, response) => {
-    const page = await options.service!.history(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-      input(messageHistoryQuerySchema, request.query),
-    );
-    response.json(
-      messageHistoryResponseSchema.parse({ ...page, requestId: options.requestId(request) }),
-    );
-  });
-  router.post('/conversations/:id/messages', async (request, response) => {
-    const data = await options.service!.send(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-      input(sendMessageSchema, request.body),
-    );
-    response.json(messageResponseSchema.parse({ data, requestId: options.requestId(request) }));
-  });
-  router.delete('/conversations/:id', async (request, response) => {
-    await options.service!.unmatch(
-      response.locals.viewerId as string,
-      input(z.uuid(), request.params.id),
-    );
-    response.json(
-      actionResponseSchema.parse({ data: { saved: true }, requestId: options.requestId(request) }),
-    );
-  });
+  router.get(
+    '/conversations',
+    route(conversationsResponseSchema, async (viewer, { query }) =>
+      service.conversations(viewer, input(inboxQuerySchema, query)),
+    ),
+  );
+  router.get(
+    '/conversations/:id',
+    route(conversationResponseSchema, async (viewer, { params }) => ({
+      data: await service.conversation(viewer, input(z.uuid(), params.id)),
+    })),
+  );
+  router.get(
+    '/conversations/:id/capabilities',
+    route(chatCapabilitiesResponseSchema, async (viewer, { params }) => ({
+      data: await service.capabilities(viewer, input(z.uuid(), params.id)),
+    })),
+  );
+  router.get(
+    '/conversations/:id/message-context',
+    route(messageContextResponseSchema, async (viewer, { params, query }) =>
+      service.contexts(
+        viewer,
+        input(z.uuid(), params.id),
+        input(messageContextQuerySchema, query).ids,
+      ),
+    ),
+  );
+  router.get(
+    '/conversations/:id/interaction-changes',
+    route(interactionChangesResponseSchema, async (viewer, { params, query }) =>
+      service.interactionChanges(
+        viewer,
+        input(z.uuid(), params.id),
+        input(interactionChangesQuerySchema, query),
+      ),
+    ),
+  );
+  router.put(
+    '/conversations/:id/messages/:messageId/reaction',
+    route(messageReactionResponseSchema, async (viewer, { body, params }) => ({
+      data: await service.setReaction(
+        viewer,
+        input(z.uuid(), params.id),
+        input(z.uuid(), params.messageId),
+        input(setMessageReactionSchema, body),
+      ),
+    })),
+  );
+  router.get(
+    '/conversations/:id/messages',
+    route(messageHistoryResponseSchema, async (viewer, { params, query }) =>
+      service.history(viewer, input(z.uuid(), params.id), input(messageHistoryQuerySchema, query)),
+    ),
+  );
+  router.post(
+    '/conversations/:id/messages',
+    route(messageResponseSchema, async (viewer, { body, params }) => ({
+      data: await service.send(viewer, input(z.uuid(), params.id), input(sendMessageSchema, body)),
+    })),
+  );
+  router.delete(
+    '/conversations/:id',
+    route(actionResponseSchema, async (viewer, { params }) => {
+      await service.unmatch(viewer, input(z.uuid(), params.id));
+      return { data: { saved: true } };
+    }),
+  );
   return router;
 }
