@@ -1,15 +1,11 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it } from 'vitest';
 
 import { buildCurrentUserUpsertQuery } from '../src/current-user-repository.js';
-import * as schema from '../src/schema.js';
+import { mockDatabase } from './recording-database.js';
 
 describe('current-user repository', () => {
   it('builds one idempotent upsert keyed only by the Clerk subject', () => {
-    const database = drizzle.mock({ schema });
-
-    const query = buildCurrentUserUpsertQuery(database, 'user_clerk_subject');
-    const { params, sql } = query.toSQL();
+    const { params, sql } = buildCurrentUserUpsertQuery(mockDatabase, 'user_clerk_subject').toSQL();
 
     expect(sql).toContain('insert into "users"');
     expect(sql).toContain('on conflict ("clerk_subject") do update');

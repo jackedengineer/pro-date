@@ -1,13 +1,9 @@
-import type { OnboardingStep, ProfilePromptAnswerInput } from '@pro-date/contracts';
+import type { ProfilePromptAnswerInput } from '@pro-date/contracts';
 import { asc, eq } from 'drizzle-orm';
 
-import type { ProDateDatabase } from './client.js';
-import { buildOnboardingProgressQuery } from './profile-repository.js';
+import type { Database } from './client.js';
+import { buildOnboardingProgressQuery, requireProgress } from './profile-repository.js';
 import { profilePromptAnswers } from './schema.js';
-
-type ProfilePromptDeleteDatabase = Pick<ProDateDatabase, 'delete'>;
-type ProfilePromptInsertDatabase = Pick<ProDateDatabase, 'insert'>;
-type ProfilePromptReadDatabase = Pick<ProDateDatabase, 'select'>;
 
 const profilePromptSelection = {
   answer: profilePromptAnswers.answer,
@@ -16,19 +12,17 @@ const profilePromptSelection = {
   promptId: profilePromptAnswers.promptId,
 };
 
-export type ProfilePromptAnswerRecord = {
-  [Key in keyof typeof profilePromptSelection]: (typeof profilePromptSelection)[Key]['_']['data'];
-};
+export type ProfilePromptAnswerRecord = Pick<
+  typeof profilePromptAnswers.$inferSelect,
+  keyof typeof profilePromptSelection
+>;
 
-export function buildProfilePromptDeleteQuery(
-  database: ProfilePromptDeleteDatabase,
-  userId: string,
-) {
+export function buildProfilePromptDeleteQuery(database: Database, userId: string) {
   return database.delete(profilePromptAnswers).where(eq(profilePromptAnswers.userId, userId));
 }
 
 export function buildProfilePromptInsertQuery(
-  database: ProfilePromptInsertDatabase,
+  database: Database,
   userId: string,
   prompts: ProfilePromptAnswerInput[],
 ) {
@@ -38,7 +32,7 @@ export function buildProfilePromptInsertQuery(
     .returning(profilePromptSelection);
 }
 
-export function buildProfilePromptListQuery(database: ProfilePromptReadDatabase, userId: string) {
+export function buildProfilePromptListQuery(database: Database, userId: string) {
   return database
     .select(profilePromptSelection)
     .from(profilePromptAnswers)
@@ -46,23 +40,17 @@ export function buildProfilePromptListQuery(database: ProfilePromptReadDatabase,
     .orderBy(asc(profilePromptAnswers.position));
 }
 
-export function createProfilePromptRepository(database: ProDateDatabase) {
+export function createProfilePromptRepository(database: Database) {
   return {
-    async complete(userId: string, prompts: ProfilePromptAnswerInput[]) {
-      return database.transaction(async (transaction) => {
+    complete: (userId: string, prompts: ProfilePromptAnswerInput[]) =>
+      database.transaction(async (transaction) => {
         await buildProfilePromptDeleteQuery(transaction, userId);
         await buildProfilePromptInsertQuery(transaction, userId, prompts);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'REVIEW');
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        const answers = await buildProfilePromptListQuery(transaction, userId);
-
-        return { answers, onboardingStep: progress.onboardingStep satisfies OnboardingStep };
-      });
-    },
+        const { onboardingStep } = requireProgress(
+          await buildOnboardingProgressQuery(transaction, userId, 'REVIEW'),
+        );
+        return { answers: await buildProfilePromptListQuery(transaction, userId), onboardingStep };
+      }),
 
     list(userId: string): Promise<ProfilePromptAnswerRecord[]> {
       return buildProfilePromptListQuery(database, userId);

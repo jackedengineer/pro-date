@@ -1,4 +1,3 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -6,7 +5,7 @@ import {
   buildProfilePromptInsertQuery,
   buildProfilePromptListQuery,
 } from '../src/profile-prompt-repository.js';
-import * as schema from '../src/schema.js';
+import { mockDatabase } from './recording-database.js';
 
 const userId = '729438da-99b3-4d3d-b566-bfe94401829b';
 const prompts = [
@@ -29,9 +28,8 @@ const prompts = [
 
 describe('profile prompt repository', () => {
   it('replaces a prompt set with relational rows owned by the internal user', () => {
-    const database = drizzle.mock({ schema });
-    const deletion = buildProfilePromptDeleteQuery(database, userId).toSQL();
-    const insertion = buildProfilePromptInsertQuery(database, userId, prompts).toSQL();
+    const deletion = buildProfilePromptDeleteQuery(mockDatabase, userId).toSQL();
+    const insertion = buildProfilePromptInsertQuery(mockDatabase, userId, prompts).toSQL();
 
     expect(deletion.sql).toContain('delete from "profile_prompt_answers"');
     expect(deletion.params).toEqual([userId]);
@@ -40,8 +38,7 @@ describe('profile prompt repository', () => {
   });
 
   it('lists only the owner answers in presentation order', () => {
-    const database = drizzle.mock({ schema });
-    const query = buildProfilePromptListQuery(database, userId).toSQL();
+    const query = buildProfilePromptListQuery(mockDatabase, userId).toSQL();
 
     expect(query.sql).toContain('from "profile_prompt_answers"');
     expect(query.sql).toContain('where "profile_prompt_answers"."user_id" = $1');

@@ -1,19 +1,17 @@
-import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createMessagingRepository,
   buildConversationAccessQuery,
   buildMessageHistoryQuery,
 } from '../src/messaging-repository.js';
-import type { ProDateDatabase } from '../src/client.js';
 import { messages } from '../src/schema.js';
+import { compile, recordDatabase } from './recording-database.js';
 
 const viewer = '10000000-0000-4000-8000-000000000001';
 const conversation = '10000000-0000-4000-8000-000000000002';
-const dialect = new PgDialect();
 describe('messaging persistence boundaries', () => {
   it('requires membership and excludes blocks/unmatches without relying on discovery eligibility', () => {
-    const query = dialect.sqlToQuery(buildConversationAccessQuery(viewer, conversation));
+    const query = compile(buildConversationAccessQuery(viewer, conversation));
     expect(query.sql).toContain('user_blocks');
     expect(query.sql).toContain('unmatched_at is null');
     expect(query.sql).toContain('first_user_id');
@@ -23,9 +21,7 @@ describe('messaging persistence boundaries', () => {
     expect(query.sql).not.toContain('profile_photos');
   });
   it('uses a bounded sequence keyset for ascending reconnect deltas', () => {
-    const query = dialect.sqlToQuery(
-      buildMessageHistoryQuery(conversation, { limit: 50, afterSequence: 20 }),
-    );
+    const query = compile(buildMessageHistoryQuery(conversation, { limit: 50, afterSequence: 20 }));
     expect(query.sql).toContain('sequence >');
     expect(query.sql).toContain('sequence asc');
     expect(query.params).toContain(20);
@@ -35,14 +31,26 @@ describe('messaging persistence boundaries', () => {
 });
 
 describe('first-commit notification intents', () => {
-  function setup(replay = false, replyToMessageId?: string, missingTarget = false) {
+  const input = { clientId: viewer, body: 'hello' };
+  const notifying = { notificationsEnabled: true, expoProjectId: viewer };
+  const replying = { notificationsEnabled: false, expoProjectId: null, repliesEnabled: true };
+  function setup({
+    features,
+    replay = false,
+    replyToMessageId,
+    missingTarget = false,
+  }: {
+    features?: typeof notifying | typeof replying;
+    replay?: boolean;
+    replyToMessageId?: string;
+    missingTarget?: boolean;
+  } = {}) {
     const message = {
       id: conversation,
       conversationId: conversation,
       senderId: viewer,
-      clientId: viewer,
+      ...input,
       sequence: 1,
-      body: 'hello',
       createdAt: new Date(),
     };
     const match = {
@@ -63,116 +71,81 @@ describe('first-commit notification intents', () => {
       };
       return chain;
     };
-    const queries: string[] = [];
-    const execute = vi.fn((query: Parameters<PgDialect['sqlToQuery']>[0]) => {
-      const text = dialect.sqlToQuery(query).sql;
-      queries.push(text);
-      return Promise.resolve({
-        rows: text.includes('count(*)')
-          ? [{ count: 0 }]
-          : text.includes('message_replies')
-            ? [{ replyToMessageId }]
-            : missingTarget && text.includes('select id from messages')
-              ? []
-              : [{}],
-      });
-    });
     const insert = vi.fn((table: unknown) => ({
       values: vi.fn(() =>
         table === messages ? { returning: () => Promise.resolve([message]) } : Promise.resolve(),
       ),
     }));
-    const tx = {
-      select,
-      execute,
-      update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
+    const { transactionOnly, transaction, queries } = recordDatabase(
+      (sql) => {
+        if (sql.includes('count(*)')) return [{ count: 0 }];
+        if (sql.includes('message_replies')) return [{ replyToMessageId }];
+        return missingTarget && sql.includes('select id from messages') ? [] : [{}];
+      },
+      { select, insert, update: () => ({ set: () => ({ where: () => Promise.resolve() }) }) },
+    );
+    return {
+      repository: createMessagingRepository(transactionOnly, features),
+      transaction,
       insert,
+      queried: (text: string) => queries.filter((query) => query.sql.includes(text)),
     };
-    const transaction = vi.fn((run: (value: typeof tx) => Promise<unknown>) => run(tx));
-    const database = { transaction } as unknown as ProDateDatabase;
-    return { database, transaction, queries, insert, input: { clientId: viewer, body: 'hello' } };
   }
   it('adds recipient intents inside the message transaction, not after committing it', async () => {
-    const test = setup();
-    await createMessagingRepository(test.database, {
-      notificationsEnabled: true,
-      expoProjectId: viewer,
-    }).send(viewer, conversation, test.input);
-    expect(
-      test.queries.filter((query) => query.includes('insert into message_notification_jobs')),
-    ).toHaveLength(1);
+    const test = setup({ features: notifying });
+    await test.repository.send(viewer, conversation, input);
+    expect(test.queried('insert into message_notification_jobs')).toHaveLength(1);
     expect(test.transaction).toHaveBeenCalledTimes(1);
   });
   it('does not replay notifications on a sender/clientId retry', async () => {
-    const test = setup(true);
-    await createMessagingRepository(test.database, {
-      notificationsEnabled: true,
-      expoProjectId: viewer,
-    }).send(viewer, conversation, test.input);
-    expect(test.queries.some((query) => query.includes('message_notification_jobs'))).toBe(false);
+    const test = setup({ features: notifying, replay: true });
+    await test.repository.send(viewer, conversation, input);
+    expect(test.queried('message_notification_jobs')).toEqual([]);
   });
   it('never touches notification tables when the migration feature is off', async () => {
     const test = setup();
-    await createMessagingRepository(test.database).send(viewer, conversation, test.input);
-    expect(test.queries.some((query) => query.includes('message_notification_jobs'))).toBe(false);
+    await test.repository.send(viewer, conversation, input);
+    expect(test.queried('message_notification_jobs')).toEqual([]);
   });
   it('rejects a reply before touching unprepared tables when disabled', async () => {
     const test = setup();
     await expect(
-      createMessagingRepository(test.database).send(viewer, conversation, {
-        ...test.input,
-        replyToMessageId: conversation,
-      }),
+      test.repository.send(viewer, conversation, { ...input, replyToMessageId: conversation }),
     ).rejects.toMatchObject({ status: 503 });
-    expect(test.queries.some((query) => query.includes('message_replies'))).toBe(false);
+    expect(test.queried('message_replies')).toEqual([]);
   });
   it('never reads reaction state or its outbox when the feature is disabled', async () => {
     const test = setup();
-    const repository = createMessagingRepository(test.database);
-    expect(await repository.claimInteractionEvents()).toEqual([]);
+    expect(await test.repository.claimInteractionEvents()).toEqual([]);
     await expect(
-      repository.setReaction(viewer, conversation, viewer, {
+      test.repository.setReaction(viewer, conversation, viewer, {
         reaction: 'HEART',
         expectedRevision: 0,
       }),
     ).rejects.toMatchObject({ status: 503 });
-    expect(
-      test.queries.some(
-        (query) =>
-          query.includes('message_reactions') || query.includes('message_interaction_events'),
-      ),
-    ).toBe(false);
+    expect([
+      ...test.queried('message_reactions'),
+      ...test.queried('message_interaction_events'),
+    ]).toEqual([]);
   });
   it('rejects reuse of a saved intent with a different reply target', async () => {
-    const test = setup(true, conversation);
-    await expect(
-      createMessagingRepository(test.database, {
-        notificationsEnabled: false,
-        expoProjectId: null,
-        repliesEnabled: true,
-      }).send(viewer, conversation, test.input),
-    ).rejects.toMatchObject({ status: 409 });
+    const test = setup({ features: replying, replay: true, replyToMessageId: conversation });
+    await expect(test.repository.send(viewer, conversation, input)).rejects.toMatchObject({
+      status: 409,
+    });
   });
   it('returns an identical reply replay without new writes or quota checks', async () => {
-    const test = setup(true, viewer);
-    await createMessagingRepository(test.database, {
-      notificationsEnabled: false,
-      expoProjectId: null,
-      repliesEnabled: true,
-    }).send(viewer, conversation, { ...test.input, replyToMessageId: viewer });
+    const test = setup({ features: replying, replay: true, replyToMessageId: viewer });
+    await test.repository.send(viewer, conversation, { ...input, replyToMessageId: viewer });
     expect(test.insert).not.toHaveBeenCalled();
-    expect(test.queries.some((query) => query.includes('count(*)'))).toBe(false);
+    expect(test.queried('count(*)')).toEqual([]);
   });
   it('rejects a target outside this conversation before inserting a message', async () => {
-    const test = setup(false, undefined, true);
+    const test = setup({ features: replying, missingTarget: true });
     await expect(
-      createMessagingRepository(test.database, {
-        notificationsEnabled: false,
-        expoProjectId: null,
-        repliesEnabled: true,
-      }).send(viewer, conversation, { ...test.input, replyToMessageId: viewer }),
+      test.repository.send(viewer, conversation, { ...input, replyToMessageId: viewer }),
     ).rejects.toMatchObject({ status: 422 });
     expect(test.insert).not.toHaveBeenCalled();
-    expect(test.queries.some((query) => query.includes('conversation_id ='))).toBe(true);
+    expect(test.queried('conversation_id =')).not.toEqual([]);
   });
 });

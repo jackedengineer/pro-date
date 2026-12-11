@@ -19,6 +19,9 @@ if (databaseUrl === undefined)
   throw new Error('Configure the development DATABASE_URL before this check.');
 const { database, pool } = createDatabaseResources(databaseUrl);
 const rolledBack = new Error('Verification complete; roll back fictional fixtures.');
+const firstPage = { ceiling: '2099-01-01T00:00:00.000Z' };
+const rejection = { name: 'DiscoveryError' };
+const promptIds = ['weekend_build', 'debug_bad_day', 'merge_criteria'];
 const ids: string[] = Array.from({ length: 8 }, () => randomUUID());
 const [viewerId, firstId, secondId, incompatibleId, , , , declinedId] = ids as [
   string,
@@ -68,11 +71,7 @@ try {
           height: 1600,
           position,
         });
-      for (const [position, promptId] of [
-        'weekend_build',
-        'debug_bad_day',
-        'merge_criteria',
-      ].entries())
+      for (const [position, promptId] of promptIds.entries())
         await transaction.insert(profilePromptAnswers).values({
           userId: id,
           promptId,
@@ -81,14 +80,14 @@ try {
         });
     }
     const query = { limit: 1, radiusKm: 50, minAge: 18, maxAge: 99 };
-    const page = await repository.browse(viewerId, query, { ceiling: '2099-01-01T00:00:00.000Z' });
+    const page = await repository.browse(viewerId, query, firstPage);
     assert.equal(page.length, 2, 'fetches one extra row for the next cursor');
     assert.equal(page[0]!.genderIdentity, null);
     assert.equal(page[0]!.heightCm, null);
     assert.equal(page[0]!.pronouns, null);
     assert.equal('birthDate' in page[0]!, false);
     const next = await repository.browse(viewerId, query, {
-      ceiling: '2099-01-01T00:00:00.000Z',
+      ...firstPage,
       at: page[0]!.cursorAt,
       id: page[0]!.userId,
     });
@@ -96,11 +95,7 @@ try {
       next.every((row) => row.userId !== page[0]!.userId),
       'keyset does not repeat first profile',
     );
-    const all = await repository.browse(
-      viewerId,
-      { ...query, limit: 20 },
-      { ceiling: '2099-01-01T00:00:00.000Z' },
-    );
+    const all = await repository.browse(viewerId, { ...query, limit: 20 }, firstPage);
     const fixtureCandidates = all.filter((row) => ids.includes(row.userId));
     assert.deepEqual(
       new Set(fixtureCandidates.map((row) => row.userId)),
@@ -122,7 +117,7 @@ try {
         targetId: prompt.id,
         comment: '',
       }),
-      { name: 'DiscoveryError' },
+      rejection,
       'an item owned by someone else cannot be targeted',
     );
     assert.deepEqual(
@@ -130,45 +125,31 @@ try {
       sent,
       'same intent replays its receipt',
     );
-    await assert.rejects(repository.send(viewerId, { ...input, targetId: randomUUID() }), {
-      name: 'DiscoveryError',
-    });
+    await assert.rejects(
+      repository.send(viewerId, { ...input, targetId: randomUUID() }),
+      rejection,
+    );
     await assert.rejects(
       repository.respond(secondId, sent.id, 'MERGED'),
-      { name: 'DiscoveryError' },
+      rejection,
       'only recipient can respond',
     );
     await transaction
       .update(profilePromptAnswers)
       .set({ answer: 'This answer changed after the original like.' })
       .where(eq(profilePromptAnswers.id, prompt.id));
-    const inbox = await repository.inbox(
-      firstId,
-      { limit: 10 },
-      { ceiling: '2099-01-01T00:00:00.000Z' },
-    );
+    const inbox = await repository.inbox(firstId, { limit: 10 }, firstPage);
     assert.equal(inbox[0]!.promptAnswer, prompt.answer, 'preserves originally liked answer');
     const merged = await repository.respond(firstId, sent.id, 'MERGED');
     assert.ok(merged.matchId);
     assert.deepEqual(await repository.respond(firstId, sent.id, 'MERGED'), merged);
-    await assert.rejects(repository.respond(firstId, sent.id, 'DECLINED'), {
-      name: 'DiscoveryError',
-    });
+    await assert.rejects(repository.respond(firstId, sent.id, 'DECLINED'), rejection);
     const persisted = await transaction
       .select()
       .from(matches)
       .where(eq(matches.id, merged.matchId));
     assert.equal(persisted.length, 1);
-    assert.equal(
-      (
-        await repository.listMatches(
-          viewerId,
-          { limit: 10 },
-          { ceiling: '2099-01-01T00:00:00.000Z' },
-        )
-      ).length,
-      1,
-    );
+    assert.equal((await repository.listMatches(viewerId, { limit: 10 }, firstPage)).length, 1);
     const photo = (await repository.media([declinedId])).photos[0]!;
     const photoRequest = await repository.send(viewerId, {
       recipientUserId: declinedId,
@@ -179,24 +160,17 @@ try {
     assert.equal((await repository.respond(declinedId, photoRequest.id, 'DECLINED')).matchId, null);
     await repository.pass(viewerId, secondId);
     assert.ok(
-      !(
-        await repository.browse(
-          viewerId,
-          { ...query, limit: 20 },
-          { ceiling: '2099-01-01T00:00:00.000Z' },
-        )
-      ).some((row) => row.userId === secondId),
+      !(await repository.browse(viewerId, { ...query, limit: 20 }, firstPage)).some(
+        (row) => row.userId === secondId,
+      ),
     );
-    await repository.report(viewerId, {
+    const report = {
       userId: firstId,
-      reason: 'SPAM',
+      reason: 'SPAM' as const,
       details: 'Integration fixture report.',
-    });
-    await repository.report(viewerId, {
-      userId: firstId,
-      reason: 'SPAM',
-      details: 'Integration fixture report.',
-    });
+    };
+    await repository.report(viewerId, report);
+    await repository.report(viewerId, report);
     assert.equal(
       (
         await transaction
@@ -206,29 +180,11 @@ try {
       ).length,
       1,
     );
-    assert.equal(
-      (
-        await repository.listMatches(
-          viewerId,
-          { limit: 10 },
-          { ceiling: '2099-01-01T00:00:00.000Z' },
-        )
-      ).length,
-      0,
-    );
-    assert.equal(
-      (
-        await repository.listMatches(
-          firstId,
-          { limit: 10 },
-          { ceiling: '2099-01-01T00:00:00.000Z' },
-        )
-      ).length,
-      0,
-    );
+    assert.equal((await repository.listMatches(viewerId, { limit: 10 }, firstPage)).length, 0);
+    assert.equal((await repository.listMatches(firstId, { limit: 10 }, firstPage)).length, 0);
     await assert.rejects(
       repository.send(viewerId, input),
-      { name: 'DiscoveryError' },
+      rejection,
       'blocking prevents replay/new interaction',
     );
     const photoProof = await transaction.execute(

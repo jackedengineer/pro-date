@@ -1,13 +1,10 @@
 import { asc, eq, sql } from 'drizzle-orm';
-import type { ProDateDatabase } from './client.js';
-import { requireConversationAccess } from './messaging-repository.js';
+import { queryRows, requireRow, type Database } from './client.js';
+import { withConversation } from './messaging-repository.js';
 import { users } from './schema.js';
 
-type Transaction = Parameters<Parameters<ProDateDatabase['transaction']>[0]>[0];
-type Settings = { isPaused: boolean; revision: number } & Record<string, unknown>;
-type Preference = { isEnabled: boolean; revision: number } & Record<string, unknown>;
-const emptySettings: Settings = { isPaused: false, revision: 0 };
-const emptyPreference: Preference = { isEnabled: false, revision: 0 };
+type Settings = { isPaused: boolean; revision: number };
+type Preference = { isEnabled: boolean; revision: number };
 
 export function buildNotificationSettingsUpdate(ownerId: string, isPaused: boolean) {
   return sql`insert into notification_settings (user_id, is_paused) values (${ownerId}::uuid, ${isPaused})
@@ -32,26 +29,30 @@ export function buildCancelNotificationJobs(ownerId: string, conversationId?: st
     where recipient_id = ${ownerId}::uuid and status in ('PENDING', 'LEASED')
     ${conversationId === undefined ? sql`` : sql`and message_id in (select id from messages where conversation_id = ${conversationId}::uuid)`}`;
 }
-async function readSettings(db: ProDateDatabase | Transaction, ownerId: string) {
-  const [row] = (
-    await db.execute<Settings>(
-      sql`select is_paused as "isPaused", revision from notification_settings where user_id = ${ownerId}::uuid`,
-    )
-  ).rows;
-  return row ?? { ...emptySettings };
+async function readSettings(database: Database, ownerId: string): Promise<Settings> {
+  const [row] = await queryRows<Settings>(
+    database,
+    sql`select is_paused as "isPaused", revision from notification_settings where user_id = ${ownerId}::uuid`,
+  );
+  return row ?? { isPaused: false, revision: 0 };
 }
-async function readPreference(tx: Transaction, ownerId: string, conversationId: string) {
-  const [row] = (
-    await tx.execute<Preference>(sql`select is_enabled as "isEnabled", revision from conversation_notification_preferences
-    where user_id = ${ownerId}::uuid and conversation_id = ${conversationId}::uuid`)
-  ).rows;
-  return row ?? { ...emptyPreference };
+async function readPreference(
+  database: Database,
+  ownerId: string,
+  conversationId: string,
+): Promise<Preference> {
+  const [row] = await queryRows<Preference>(
+    database,
+    sql`select is_enabled as "isEnabled", revision from conversation_notification_preferences
+    where user_id = ${ownerId}::uuid and conversation_id = ${conversationId}::uuid`,
+  );
+  return row ?? { isEnabled: false, revision: 0 };
 }
-export function createNotificationPreferencesRepository(database: ProDateDatabase | Transaction) {
+export function createNotificationPreferencesRepository(database: Database) {
   return {
     settings: (ownerId: string) => readSettings(database, ownerId),
-    async saveSettings(this: void, ownerId: string, isPaused: boolean) {
-      return database.transaction(async (tx) => {
+    saveSettings: (ownerId: string, isPaused: boolean) =>
+      database.transaction(async (tx) => {
         // Same user-lock ordering as message sends and safety changes; no provider call in this transaction.
         await tx
           .select({ id: users.id })
@@ -60,44 +61,30 @@ export function createNotificationPreferencesRepository(database: ProDateDatabas
           .orderBy(asc(users.id))
           .for('update');
         const previous = await readSettings(tx, ownerId);
-        const [changed] =
+        const changed =
           previous.revision === 0 && !isPaused
             ? [previous]
-            : (await tx.execute<Settings>(buildNotificationSettingsUpdate(ownerId, isPaused))).rows;
+            : await queryRows<Settings>(tx, buildNotificationSettingsUpdate(ownerId, isPaused));
         if (isPaused) await tx.execute(buildCancelNotificationJobs(ownerId));
-        if (changed === undefined) throw new Error('Notification settings were not persisted.');
-        return changed;
-      });
-    },
-    async conversation(this: void, ownerId: string, conversationId: string) {
-      return database.transaction(async (tx) => {
-        await requireConversationAccess(tx, ownerId, conversationId, false);
-        return readPreference(tx, ownerId, conversationId);
-      });
-    },
-    async saveConversation(
-      this: void,
-      ownerId: string,
-      conversationId: string,
-      isEnabled: boolean,
-    ) {
-      return database.transaction(async (tx) => {
-        await requireConversationAccess(tx, ownerId, conversationId, true);
+        return requireRow(changed, 'Notification settings were not persisted.');
+      }),
+    conversation: (ownerId: string, conversationId: string) =>
+      withConversation(database, ownerId, conversationId, 'share', (tx) =>
+        readPreference(tx, ownerId, conversationId),
+      ),
+    saveConversation: (ownerId: string, conversationId: string, isEnabled: boolean) =>
+      withConversation(database, ownerId, conversationId, 'update', async (tx) => {
         const previous = await readPreference(tx, ownerId, conversationId);
-        const [changed] =
+        const changed =
           previous.revision === 0 && !isEnabled
             ? [previous]
-            : (
-                await tx.execute<Preference>(
-                  buildConversationNotificationUpdate(ownerId, conversationId, isEnabled),
-                )
-              ).rows;
+            : await queryRows<Preference>(
+                tx,
+                buildConversationNotificationUpdate(ownerId, conversationId, isEnabled),
+              );
         if (!isEnabled) await tx.execute(buildCancelNotificationJobs(ownerId, conversationId));
-        if (changed === undefined)
-          throw new Error('Conversation notification preference was not persisted.');
-        return changed;
-      });
-    },
+        return requireRow(changed, 'Conversation notification preference was not persisted.');
+      }),
   };
 }
 export type NotificationPreferencesRepository = ReturnType<

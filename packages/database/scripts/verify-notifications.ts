@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { createDatabaseResources } from '../src/client.js';
+import { createDatabaseResources, queryRows } from '../src/client.js';
 import { createMessagingRepository } from '../src/messaging-repository.js';
 import { createNotificationDeviceRepository } from '../src/notification-device-repository.js';
 import { createNotificationJobRepository } from '../src/notification-job-repository.js';
@@ -63,14 +63,17 @@ try {
     const jobs = createNotificationJobRepository(tx, project);
     const receipts = createNotificationReceiptRepository(tx);
     const input = { clientId: randomUUID(), body: 'A fictional notification integration message.' };
+    const jobRows = () => queryRows(tx, sql`select id from message_notification_jobs`);
+    const messageRows = () =>
+      queryRows(tx, sql`select id from messages where conversation_id = ${match.id}::uuid`);
 
     // Silent chats never enqueue. Enabling later does not replay the earlier message.
     await messaging.send(sender, match.id, { ...input, clientId: randomUUID() });
-    assert.equal((await tx.execute(sql`select id from message_notification_jobs`)).rows.length, 0);
+    assert.equal((await jobRows()).length, 0);
     await preferences.saveConversation(recipient, match.id, true);
     const message = await messaging.send(sender, match.id, input);
     assert.equal((await messaging.send(sender, match.id, input)).id, message.id);
-    assert.equal((await tx.execute(sql`select id from message_notification_jobs`)).rows.length, 1);
+    assert.equal((await jobRows()).length, 1);
     const innerRollback = new Error('Rollback atomic message and job.');
     await assert.rejects(
       tx.transaction(async (inner) => {
@@ -82,12 +85,8 @@ try {
       }),
       (error: unknown) => error === innerRollback,
     );
-    assert.equal((await tx.execute(sql`select id from message_notification_jobs`)).rows.length, 1);
-    assert.equal(
-      (await tx.execute(sql`select id from messages where conversation_id = ${match.id}::uuid`))
-        .rows.length,
-      2,
-    );
+    assert.equal((await jobRows()).length, 1);
+    assert.equal((await messageRows()).length, 2);
 
     // Crash recovery, old-claim fencing, and accepted receipts after an unknown handoff.
     const [claim] = await jobs.claim();
@@ -153,7 +152,7 @@ try {
       sql`update message_notification_jobs set terminal_at = clock_timestamp() - interval '8 days' where status in ('ACCEPTED', 'CANCELLED')`,
     );
     await jobs.housekeep();
-    assert.equal((await tx.execute(sql`select id from message_notification_jobs`)).rows.length, 0);
+    assert.equal((await jobRows()).length, 0);
     assert.equal(
       (
         await tx.execute(
@@ -162,11 +161,7 @@ try {
       ).rows.length,
       0,
     );
-    assert.equal(
-      (await tx.execute(sql`select id from messages where conversation_id = ${match.id}::uuid`))
-        .rows.length,
-      4,
-    );
+    assert.equal((await messageRows()).length, 4);
     throw rollback;
   });
   throw new Error('The integration transaction unexpectedly committed.');

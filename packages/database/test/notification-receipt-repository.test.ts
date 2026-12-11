@@ -1,16 +1,9 @@
-import { PgDialect } from 'drizzle-orm/pg-core';
-import { describe, expect, it, vi } from 'vitest';
-import type { ProDateDatabase } from '../src/client.js';
+import { describe, expect, it } from 'vitest';
 import { createNotificationReceiptRepository } from '../src/notification-receipt-repository.js';
+import { recordDatabase } from './recording-database.js';
 
 function setup() {
-  const dialect = new PgDialect();
-  const queries: ReturnType<PgDialect['sqlToQuery']>[] = [];
-  const execute = vi.fn((query: Parameters<PgDialect['sqlToQuery']>[0]) => {
-    queries.push(dialect.sqlToQuery(query));
-    return Promise.resolve({ rows: [] });
-  });
-  const database = { execute } as unknown as ProDateDatabase;
+  const { database, queries } = recordDatabase();
   return { queries, repository: createNotificationReceiptRepository(database) };
 }
 describe('receipt SQL boundaries (no live PostgreSQL)', () => {

@@ -1,4 +1,3 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -11,7 +10,7 @@ import {
   buildReferencedPhotoAssetQueries,
   ProfilePhotoMinimumError,
 } from '../src/profile-photo-repository.js';
-import * as schema from '../src/schema.js';
+import { mockDatabase } from './recording-database.js';
 
 const userId = '729438da-99b3-4d3d-b566-bfe94401829b';
 const firstPhotoId = 'c0b4c84f-68cb-4ba0-b120-7f5af320be1e';
@@ -19,8 +18,7 @@ const secondPhotoId = 'f5b6be07-e137-4652-b072-c58cb3f6c3dd';
 
 describe('profile photo repository', () => {
   it('inserts canonical provider metadata under the internal user ID', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildProfilePhotoInsertQuery(database, userId, {
+    const { params, sql } = buildProfilePhotoInsertQuery(mockDatabase, userId, {
       bytes: 1_250_000,
       format: 'jpg',
       height: 1600,
@@ -46,8 +44,7 @@ describe('profile photo repository', () => {
   });
 
   it('lists only the owner photos in presentation order', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildProfilePhotoListQuery(database, userId).toSQL();
+    const { params, sql } = buildProfilePhotoListQuery(mockDatabase, userId).toSQL();
 
     expect(sql).toContain('from "profile_photos"');
     expect(sql).toContain('where "profile_photos"."user_id" = $1');
@@ -56,8 +53,7 @@ describe('profile photo repository', () => {
   });
 
   it('reorders an owned set in one update statement', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildProfilePhotoOrderUpdateQuery(database, userId, [
+    const { params, sql } = buildProfilePhotoOrderUpdateQuery(mockDatabase, userId, [
       secondPhotoId,
       firstPhotoId,
     ]).toSQL();
@@ -70,9 +66,8 @@ describe('profile photo repository', () => {
   });
 
   it('deletes only an owned photo and compacts the remaining positions', () => {
-    const database = drizzle.mock({ schema });
-    const deletion = buildProfilePhotoDeleteQuery(database, userId, firstPhotoId).toSQL();
-    const compaction = buildProfilePhotoCompactQuery(database, userId, 1).toSQL();
+    const deletion = buildProfilePhotoDeleteQuery(mockDatabase, userId, firstPhotoId).toSQL();
+    const compaction = buildProfilePhotoCompactQuery(mockDatabase, userId, 1).toSQL();
 
     expect(deletion.sql).toContain('delete from "profile_photos"');
     expect(deletion.params).toEqual(expect.arrayContaining([userId, firstPhotoId]));
@@ -84,10 +79,9 @@ describe('profile photo repository', () => {
 
 describe('orphaned upload references', () => {
   it('checks both live profile photos and pull request snapshots', () => {
-    const database = drizzle.mock({ schema });
     const ids = ['pro-date/users/a/profile/1', 'pro-date/users/a/profile/2'];
-    const [photos, pullRequests] = buildReferencedPhotoAssetQueries(database, ids).map((query) =>
-      query.toSQL(),
+    const [photos, pullRequests] = buildReferencedPhotoAssetQueries(mockDatabase, ids).map(
+      (query) => query.toSQL(),
     );
 
     expect(photos?.sql).toContain('from "profile_photos"');

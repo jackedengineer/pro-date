@@ -1,39 +1,37 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it } from 'vitest';
 
-import {
-  buildBirthDateUpsertQuery,
-  buildHeightUpsertQuery,
-  buildIdentityUpsertQuery,
-  buildLocationUpsertQuery,
-  buildOnboardingProgressQuery,
-  buildPreferencesUpsertQuery,
-  buildProfileUpsertQuery,
-} from '../src/profile-repository.js';
 import { snapToPrivacyGrid } from '../src/location-privacy.js';
-import * as schema from '../src/schema.js';
+import {
+  buildOnboardingProgressQuery,
+  buildProfileUpsertQuery,
+  heightColumns,
+  locationColumns,
+} from '../src/profile-repository.js';
+import { mockDatabase } from './recording-database.js';
 
 const userId = '729438da-99b3-4d3d-b566-bfe94401829b';
+const upsert = (values: Parameters<typeof buildProfileUpsertQuery>[2]) =>
+  buildProfileUpsertQuery(mockDatabase, userId, values).toSQL();
 
 describe('profile repository', () => {
-  it('builds an idempotent display-name upsert keyed by internal user ID', () => {
-    const database = drizzle.mock({ schema });
-
-    const { params, sql } = buildProfileUpsertQuery(database, userId, 'Ada').toSQL();
+  it.each([
+    ['display-name', { displayName: 'Ada' }],
+    ['calendar-date', { birthDate: '2000-02-29' }],
+  ])('builds an idempotent %s upsert keyed by internal user ID', (_, values) => {
+    const { params, sql } = upsert(values);
+    const [saved] = Object.values(values);
 
     expect(sql).toContain('insert into "profiles"');
     expect(sql).toContain('on conflict ("user_id") do update');
     expect(sql).toContain('returning');
     expect(sql).toContain('"birth_date"');
     expect(sql).toContain('"display_name"');
-    expect(params).toEqual([userId, 'Ada', 'Ada']);
+    expect(params).toEqual([userId, saved, saved]);
     expect(sql).not.toContain('clerk_subject');
   });
 
   it('advances the user to the next resumable onboarding checkpoint', () => {
-    const database = drizzle.mock({ schema });
-
-    const { params, sql } = buildOnboardingProgressQuery(database, userId, 'BIRTHDAY').toSQL();
+    const { params, sql } = buildOnboardingProgressQuery(mockDatabase, userId, 'BIRTHDAY').toSQL();
 
     expect(sql).toContain('update "users"');
     expect(sql).toContain('greatest("users"."onboarding_status", $1::onboarding_status)');
@@ -42,59 +40,25 @@ describe('profile repository', () => {
     expect(params).toEqual(['IN_PROGRESS', 'BIRTHDAY', userId]);
   });
 
-  it('builds an idempotent calendar-date upsert keyed by internal user ID', () => {
-    const database = drizzle.mock({ schema });
-
-    const { params, sql } = buildBirthDateUpsertQuery(database, userId, '2000-02-29').toSQL();
-
-    expect(sql).toContain('insert into "profiles"');
-    expect(sql).toContain('on conflict ("user_id") do update');
-    expect(sql).toContain('returning');
-    expect(sql).toContain('"birth_date"');
-    expect(sql).toContain('"display_name"');
-    expect(params).toEqual([userId, '2000-02-29', '2000-02-29']);
-    expect(sql).not.toContain('clerk_subject');
-  });
-
-  it('advances a saved birthday to the identity checkpoint', () => {
-    const database = drizzle.mock({ schema });
-
-    const { params } = buildOnboardingProgressQuery(database, userId, 'IDENTITY').toSQL();
-
-    expect(params).toEqual(['IN_PROGRESS', 'IDENTITY', userId]);
-  });
-
   it('builds an idempotent identity upsert with visibility controls', () => {
-    const database = drizzle.mock({ schema });
-    const query = buildIdentityUpsertQuery(database, userId, {
+    const { params, sql } = upsert({
       arePronounsVisible: true,
       genderIdentity: 'Non-binary',
       isGenderVisible: false,
       pronouns: 'they/them',
     });
-    const { params, sql } = query.toSQL();
+    const saved = ['Non-binary', 'they/them', false, true];
 
     expect(sql).toContain('on conflict ("user_id") do update');
     expect(sql).not.toContain('clerk_subject');
-    expect(params).toEqual([
-      userId,
-      'Non-binary',
-      'they/them',
-      false,
-      true,
-      'Non-binary',
-      'they/them',
-      false,
-      true,
-    ]);
+    expect(params).toEqual([userId, ...saved, ...saved]);
   });
 
   it('builds an idempotent dating-preferences upsert', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildPreferencesUpsertQuery(database, userId, {
+    const { params, sql } = upsert({
       interestedIn: ['WOMEN', 'NON_BINARY_PEOPLE'],
       relationshipIntent: 'LONG_TERM',
-    }).toSQL();
+    });
 
     expect(sql).toContain('on conflict ("user_id") do update');
     expect(params).toContain('LONG_TERM');
@@ -102,15 +66,16 @@ describe('profile repository', () => {
   });
 
   it('stores only a privacy-grid point as a parameterized PostGIS geography', () => {
-    const database = drizzle.mock({ schema });
     const device = { latitude: 19.076, longitude: 72.8777 };
     const snapped = snapToPrivacyGrid(device);
-    const { params, sql } = buildLocationUpsertQuery(database, userId, {
-      countryCode: 'IN',
-      locality: 'Mumbai',
-      region: 'Maharashtra',
-      ...device,
-    }).toSQL();
+    const { params, sql } = upsert(
+      locationColumns({
+        countryCode: 'IN',
+        locality: 'Mumbai',
+        region: 'Maharashtra',
+        ...device,
+      }),
+    );
 
     expect(sql).toContain('ST_SetSRID(ST_MakePoint(');
     expect(sql).toContain('::geography');
@@ -122,24 +87,20 @@ describe('profile repository', () => {
   });
 
   it('builds an idempotent canonical-height upsert', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildHeightUpsertQuery(database, userId, {
-      centimeters: 173,
-      isVisible: true,
-    }).toSQL();
+    const { params, sql } = upsert(heightColumns({ centimeters: 173, isVisible: true }));
 
     expect(sql).toContain('on conflict ("user_id") do update');
     expect(params).toEqual([userId, 173, true, 173, true]);
   });
 
   it.each([
-    ['identity', 'PREFERENCES'],
-    ['preferences', 'LOCATION'],
-    ['location', 'DETAILS'],
-    ['height', 'PHOTOS'],
-  ] as const)('advances %s to the %s checkpoint', (_, nextStep) => {
-    const database = drizzle.mock({ schema });
-    const { params } = buildOnboardingProgressQuery(database, userId, nextStep).toSQL();
+    ['a saved birthday to the identity', 'IDENTITY'],
+    ['identity to the PREFERENCES', 'PREFERENCES'],
+    ['preferences to the LOCATION', 'LOCATION'],
+    ['location to the DETAILS', 'DETAILS'],
+    ['height to the PHOTOS', 'PHOTOS'],
+  ] as const)('advances %s checkpoint', (_, nextStep) => {
+    const { params } = buildOnboardingProgressQuery(mockDatabase, userId, nextStep).toSQL();
 
     expect(params).toEqual(['IN_PROGRESS', nextStep, userId]);
   });

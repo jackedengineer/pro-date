@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
   varchar,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 const geographyPoint = customType<{ data: string }>({
@@ -24,6 +25,12 @@ const geographyPoint = customType<{ data: string }>({
     return 'geography(point, 4326)';
   },
 });
+
+const timestamptz = (name: string) => timestamp(name, { mode: 'date', withTimezone: true });
+
+/** A required reference whose row is deleted together with its parent. */
+const belongsTo = (name: string, parent: () => AnyPgColumn) =>
+  uuid(name).notNull().references(parent, { onDelete: 'cascade' });
 
 export const onboardingStatus = pgEnum('onboarding_status', [
   'NOT_STARTED',
@@ -49,16 +56,14 @@ export const users = pgTable('users', {
   clerkSubject: varchar('clerk_subject', { length: 255 }).notNull().unique(),
   onboardingStatus: onboardingStatus('onboarding_status').default('NOT_STARTED').notNull(),
   onboardingStep: onboardingStep('onboarding_step').default('NAME').notNull(),
-  createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamptz('created_at').defaultNow().notNull(),
+  updatedAt: timestamptz('updated_at').defaultNow().notNull(),
 });
 
 export const profiles = pgTable(
   'profiles',
   {
-    userId: uuid('user_id')
-      .primaryKey()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    userId: belongsTo('user_id', () => users.id).primaryKey(),
     birthDate: date('birth_date'),
     displayName: varchar('display_name', { length: 40 }),
     genderIdentity: varchar('gender_identity', { length: 40 }),
@@ -76,9 +81,9 @@ export const profiles = pgTable(
     locationCountryCode: varchar('location_country_code', { length: 2 }),
     heightCm: smallint('height_cm'),
     isHeightVisible: boolean('is_height_visible').default(true).notNull(),
-    publishedAt: timestamp('published_at', { mode: 'date', withTimezone: true }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    publishedAt: timestamptz('published_at'),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
+    updatedAt: timestamptz('updated_at').defaultNow().notNull(),
   },
   (table) => [index('profiles_location_gist').using('gist', table.location)],
 );
@@ -87,9 +92,7 @@ export const profilePhotos = pgTable(
   'profile_photos',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    userId: belongsTo('user_id', () => users.id),
     providerAssetId: varchar('provider_asset_id', { length: 255 }).notNull().unique(),
     providerPublicId: varchar('provider_public_id', { length: 255 }).notNull().unique(),
     providerVersion: bigint('provider_version', { mode: 'number' }).notNull(),
@@ -98,8 +101,8 @@ export const profilePhotos = pgTable(
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     position: smallint('position').notNull(),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
+    updatedAt: timestamptz('updated_at').defaultNow().notNull(),
   },
   (table) => [
     unique('profile_photos_user_position_unique').on(table.userId, table.position),
@@ -114,14 +117,12 @@ export const profilePromptAnswers = pgTable(
   'profile_prompt_answers',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    userId: belongsTo('user_id', () => users.id),
     promptId: varchar('prompt_id', { length: 64 }).notNull(),
     answer: varchar('answer', { length: 280 }).notNull(),
     position: smallint('position').notNull(),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
+    updatedAt: timestamptz('updated_at').defaultNow().notNull(),
   },
   (table) => [
     unique('profile_prompt_answers_user_prompt_unique').on(table.userId, table.promptId),
@@ -141,24 +142,14 @@ export const profilePromptAnswers = pgTable(
   ],
 );
 
-export type NewUser = typeof users.$inferInsert;
-export type Profile = typeof profiles.$inferSelect;
-export type ProfilePhoto = typeof profilePhotos.$inferSelect;
-export type ProfilePromptAnswer = typeof profilePromptAnswers.$inferSelect;
-export type User = typeof users.$inferSelect;
-
 export const pullRequestStatus = pgEnum('pull_request_status', ['PENDING', 'MERGED', 'DECLINED']);
 
 export const pullRequests = pgTable(
   'pull_requests',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    senderUserId: uuid('sender_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    recipientUserId: uuid('recipient_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    senderUserId: belongsTo('sender_user_id', () => users.id),
+    recipientUserId: belongsTo('recipient_user_id', () => users.id),
     targetType: varchar('target_type', { length: 6 }).notNull(),
     targetId: uuid('target_id').notNull(),
     // Preserve the item that was liked even when prompt answers are subsequently edited.
@@ -168,8 +159,8 @@ export const pullRequests = pgTable(
     promptAnswer: varchar('prompt_answer', { length: 280 }),
     comment: varchar('comment', { length: 280 }).default('').notNull(),
     status: pullRequestStatus('status').default('PENDING').notNull(),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
-    respondedAt: timestamp('responded_at', { mode: 'date', withTimezone: true }),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
+    respondedAt: timestamptz('responded_at'),
   },
   (table) => [
     unique('pull_requests_sender_recipient_unique').on(table.senderUserId, table.recipientUserId),
@@ -191,15 +182,11 @@ export const matches = pgTable(
   'matches',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    firstUserId: uuid('first_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    secondUserId: uuid('second_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    firstUserId: belongsTo('first_user_id', () => users.id),
+    secondUserId: belongsTo('second_user_id', () => users.id),
     lastMessageSequence: integer('last_message_sequence').default(0).notNull(),
-    unmatchedAt: timestamp('unmatched_at', { mode: 'date', withTimezone: true }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    unmatchedAt: timestamptz('unmatched_at'),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [
     unique('matches_pair_unique').on(table.firstUserId, table.secondUserId),
@@ -212,16 +199,12 @@ export const messages = pgTable(
   'messages',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    conversationId: uuid('conversation_id')
-      .notNull()
-      .references(() => matches.id, { onDelete: 'cascade' }),
-    senderId: uuid('sender_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    conversationId: belongsTo('conversation_id', () => matches.id),
+    senderId: belongsTo('sender_id', () => users.id),
     clientId: uuid('client_id').notNull(),
     sequence: integer('sequence').notNull(),
     body: varchar('body', { length: 2000 }).notNull(),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true })
+    createdAt: timestamptz('created_at')
       .default(sql`clock_timestamp()`)
       .notNull(),
   },
@@ -238,18 +221,22 @@ export const messages = pgTable(
 export const messageOutbox = pgTable(
   'message_outbox',
   {
-    messageId: uuid('message_id')
-      .primaryKey()
-      .references(() => messages.id, { onDelete: 'cascade' }),
-    leasedUntil: timestamp('leased_until', { mode: 'date', withTimezone: true }),
-    publishedAt: timestamp('published_at', { mode: 'date', withTimezone: true }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    messageId: belongsTo('message_id', () => messages.id).primaryKey(),
+    leasedUntil: timestamptz('leased_until'),
+    publishedAt: timestamptz('published_at'),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [index('message_outbox_pending_idx').on(table.publishedAt, table.leasedUntil)],
 );
 
 // Composite references prevent attaching private context from another conversation.
 // Source: https://orm.drizzle.team/docs/indexes-constraints#foreign-key
+const messageInConversation = (conversationId: AnyPgColumn, messageId: AnyPgColumn) =>
+  foreignKey({
+    columns: [conversationId, messageId],
+    foreignColumns: [messages.conversationId, messages.id],
+  }).onDelete('cascade');
+
 export const messageReplies = pgTable(
   'message_replies',
   {
@@ -258,14 +245,8 @@ export const messageReplies = pgTable(
     replyToMessageId: uuid('reply_to_message_id').notNull(),
   },
   (table) => [
-    foreignKey({
-      columns: [table.conversationId, table.messageId],
-      foreignColumns: [messages.conversationId, messages.id],
-    }).onDelete('cascade'),
-    foreignKey({
-      columns: [table.conversationId, table.replyToMessageId],
-      foreignColumns: [messages.conversationId, messages.id],
-    }).onDelete('cascade'),
+    messageInConversation(table.conversationId, table.messageId),
+    messageInConversation(table.conversationId, table.replyToMessageId),
     check('message_replies_no_self_check', sql`${table.messageId} <> ${table.replyToMessageId}`),
   ],
 );
@@ -273,9 +254,7 @@ export const messageReplies = pgTable(
 export const conversationInteractions = pgTable(
   'conversation_interactions',
   {
-    conversationId: uuid('conversation_id')
-      .primaryKey()
-      .references(() => matches.id, { onDelete: 'cascade' }),
+    conversationId: belongsTo('conversation_id', () => matches.id).primaryKey(),
     revision: bigint('revision', { mode: 'number' }).default(0).notNull(),
   },
   (table) => [
@@ -291,19 +270,14 @@ export const messageReactions = pgTable(
   {
     conversationId: uuid('conversation_id').notNull(),
     messageId: uuid('message_id').notNull(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    userId: belongsTo('user_id', () => users.id),
     kind: varchar('kind', { length: 8 }),
     revision: bigint('revision', { mode: 'number' }).notNull(),
     changedRevision: bigint('changed_revision', { mode: 'number' }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.messageId, table.userId] }),
-    foreignKey({
-      columns: [table.conversationId, table.messageId],
-      foreignColumns: [messages.conversationId, messages.id],
-    }).onDelete('cascade'),
+    messageInConversation(table.conversationId, table.messageId),
     check(
       'message_reactions_kind_check',
       sql`${table.kind} is null or ${table.kind} in ('HEART','LAUGH','LOVE','FIRE','CLAP','LIKE')`,
@@ -319,26 +293,19 @@ export const messageReactions = pgTable(
 export const messageInteractionEvents = pgTable(
   'message_interaction_events',
   {
-    conversationId: uuid('conversation_id')
-      .notNull()
-      .references(() => matches.id, { onDelete: 'cascade' }),
+    conversationId: belongsTo('conversation_id', () => matches.id),
     revision: bigint('revision', { mode: 'number' }).notNull(),
     messageId: uuid('message_id').notNull(),
-    actorId: uuid('actor_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true })
+    actorId: belongsTo('actor_id', () => users.id),
+    createdAt: timestamptz('created_at')
       .default(sql`clock_timestamp()`)
       .notNull(),
-    leasedUntil: timestamp('leased_until', { mode: 'date', withTimezone: true }),
-    publishedAt: timestamp('published_at', { mode: 'date', withTimezone: true }),
+    leasedUntil: timestamptz('leased_until'),
+    publishedAt: timestamptz('published_at'),
   },
   (table) => [
     primaryKey({ columns: [table.conversationId, table.revision] }),
-    foreignKey({
-      columns: [table.conversationId, table.messageId],
-      foreignColumns: [messages.conversationId, messages.id],
-    }).onDelete('cascade'),
+    messageInConversation(table.conversationId, table.messageId),
     index('interaction_events_pending_idx').on(table.publishedAt, table.leasedUntil),
     index('interaction_events_actor_created_idx').on(table.actorId, table.createdAt),
     check(
@@ -351,9 +318,7 @@ export const messageInteractionEvents = pgTable(
 export const notificationSettings = pgTable(
   'notification_settings',
   {
-    userId: uuid('user_id')
-      .primaryKey()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    userId: belongsTo('user_id', () => users.id).primaryKey(),
     isPaused: boolean('is_paused').default(false).notNull(),
     revision: integer('revision').default(1).notNull(),
   },
@@ -363,12 +328,8 @@ export const notificationSettings = pgTable(
 export const conversationNotificationPreferences = pgTable(
   'conversation_notification_preferences',
   {
-    conversationId: uuid('conversation_id')
-      .notNull()
-      .references(() => matches.id, { onDelete: 'cascade' }),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    conversationId: belongsTo('conversation_id', () => matches.id),
+    userId: belongsTo('user_id', () => users.id),
     isEnabled: boolean('is_enabled').default(false).notNull(),
     revision: integer('revision').default(1).notNull(),
   },
@@ -382,19 +343,17 @@ export const notificationDevices = pgTable(
   'notification_devices',
   {
     installationId: uuid('installation_id').primaryKey(),
-    ownerId: uuid('owner_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    ownerId: belongsTo('owner_id', () => users.id),
     secretHash: varchar('secret_hash', { length: 64 }).notNull(),
     generation: integer('generation').default(1).notNull(),
     token: varchar('token', { length: 256 }),
     platform: varchar('platform', { length: 7 }).notNull(),
     projectId: uuid('project_id').notNull(),
-    expiresAt: timestamp('expires_at', { mode: 'date', withTimezone: true }).notNull(),
-    revokedAt: timestamp('revoked_at', { mode: 'date', withTimezone: true }),
+    expiresAt: timestamptz('expires_at').notNull(),
+    revokedAt: timestamptz('revoked_at'),
     lastOperationId: uuid('last_operation_id').notNull(),
     lastRequestHash: varchar('last_request_hash', { length: 64 }).notNull(),
-    updatedAt: timestamp('updated_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamptz('updated_at').defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex('notification_devices_active_token_unique')
@@ -418,28 +377,20 @@ export const messageNotificationJobs = pgTable(
   'message_notification_jobs',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    messageId: uuid('message_id')
-      .notNull()
-      .references(() => messages.id, { onDelete: 'cascade' }),
-    deviceId: uuid('device_id')
-      .notNull()
-      .references(() => notificationDevices.installationId, { onDelete: 'cascade' }),
-    recipientId: uuid('recipient_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    messageId: belongsTo('message_id', () => messages.id),
+    deviceId: belongsTo('device_id', () => notificationDevices.installationId),
+    recipientId: belongsTo('recipient_id', () => users.id),
     settingsRevision: integer('settings_revision').notNull(),
     preferenceRevision: integer('preference_revision').notNull(),
     deviceGeneration: integer('device_generation').notNull(),
     status: varchar('status', { length: 12 }).default('PENDING').notNull(),
     attemptCount: smallint('attempt_count').default(0).notNull(),
     claimId: uuid('claim_id'),
-    leasedUntil: timestamp('leased_until', { mode: 'date', withTimezone: true }),
-    nextAttemptAt: timestamp('next_attempt_at', { mode: 'date', withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    expiresAt: timestamp('expires_at', { mode: 'date', withTimezone: true }).notNull(),
-    terminalAt: timestamp('terminal_at', { mode: 'date', withTimezone: true }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    leasedUntil: timestamptz('leased_until'),
+    nextAttemptAt: timestamptz('next_attempt_at').defaultNow().notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+    terminalAt: timestamptz('terminal_at'),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [
     unique('notification_jobs_message_device_unique').on(table.messageId, table.deviceId),
@@ -461,17 +412,15 @@ export const notificationAttempts = pgTable(
   'notification_attempts',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    jobId: uuid('job_id')
-      .notNull()
-      .references(() => messageNotificationJobs.id, { onDelete: 'cascade' }),
+    jobId: belongsTo('job_id', () => messageNotificationJobs.id),
     attemptNumber: smallint('attempt_number').notNull(),
     outcome: varchar('outcome', { length: 16 }).default('STARTED').notNull(),
     errorCode: varchar('error_code', { length: 40 }),
     ticketId: varchar('ticket_id', { length: 128 }),
     receiptStatus: varchar('receipt_status', { length: 12 }),
-    receiptDueAt: timestamp('receipt_due_at', { mode: 'date', withTimezone: true }),
-    receiptExpiresAt: timestamp('receipt_expires_at', { mode: 'date', withTimezone: true }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    receiptDueAt: timestamptz('receipt_due_at'),
+    receiptExpiresAt: timestamptz('receipt_expires_at'),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [
     unique('notification_attempts_job_number_unique').on(table.jobId, table.attemptNumber),
@@ -491,13 +440,9 @@ export const notificationAttempts = pgTable(
 export const profilePasses = pgTable(
   'profile_passes',
   {
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    passedUserId: uuid('passed_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    userId: belongsTo('user_id', () => users.id),
+    passedUserId: belongsTo('passed_user_id', () => users.id),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.passedUserId] }),
@@ -508,13 +453,9 @@ export const profilePasses = pgTable(
 export const userBlocks = pgTable(
   'user_blocks',
   {
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    blockedUserId: uuid('blocked_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    userId: belongsTo('user_id', () => users.id),
+    blockedUserId: belongsTo('blocked_user_id', () => users.id),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.blockedUserId] }),
@@ -527,15 +468,11 @@ export const profileReports = pgTable(
   'profile_reports',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    reporterUserId: uuid('reporter_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    reportedUserId: uuid('reported_user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    reporterUserId: belongsTo('reporter_user_id', () => users.id),
+    reportedUserId: belongsTo('reported_user_id', () => users.id),
     reason: varchar('reason', { length: 24 }).notNull(),
     details: varchar('details', { length: 1000 }).default('').notNull(),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamptz('created_at').defaultNow().notNull(),
   },
   (table) => [
     unique('profile_reports_reporter_target_unique').on(table.reporterUserId, table.reportedUserId),

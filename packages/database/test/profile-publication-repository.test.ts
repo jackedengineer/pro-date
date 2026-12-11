@@ -1,4 +1,3 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -6,7 +5,7 @@ import {
   buildProfilePublicationQuery,
   findMissingProfileSections,
 } from '../src/profile-publication-repository.js';
-import * as schema from '../src/schema.js';
+import { mockDatabase } from './recording-database.js';
 
 const userId = '729438da-99b3-4d3d-b566-bfe94401829b';
 
@@ -43,8 +42,7 @@ describe('profile publication repository', () => {
   });
 
   it('publishes once while preserving the first publication timestamp', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildProfilePublicationQuery(database, userId).toSQL();
+    const { params, sql } = buildProfilePublicationQuery(mockDatabase, userId).toSQL();
 
     expect(sql).toContain('update "profiles"');
     expect(sql).toContain('coalesce("profiles"."published_at", now())');
@@ -53,8 +51,7 @@ describe('profile publication repository', () => {
   });
 
   it('marks onboarding complete as part of publication', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildProfileCompletionQuery(database, userId).toSQL();
+    const { params, sql } = buildProfileCompletionQuery(mockDatabase, userId).toSQL();
 
     expect(sql).toContain('update "users"');
     expect(sql).toContain('"onboarding_status" = $1');

@@ -9,6 +9,7 @@ import { matches, messageOutbox, messages, profiles, userBlocks, users } from '.
 const url = process.env.DATABASE_URL;
 if (url === undefined) throw new Error('Configure development DATABASE_URL.');
 const { database, pool } = createDatabaseResources(url);
+const rejection = { name: 'DiscoveryError' };
 const rollback = new Error('Intentional fixture rollback.');
 try {
   await database.transaction(async (tx) => {
@@ -29,20 +30,19 @@ try {
       .returning();
     assert.ok(match);
     const repository = createMessagingRepository(tx);
-    await assert.rejects(repository.history(outsider, match.id, { limit: 50 }), {
-      name: 'DiscoveryError',
-    });
+    await assert.rejects(repository.history(outsider, match.id, { limit: 50 }), rejection);
     await assert.rejects(
       repository.send(outsider, match.id, { clientId: randomUUID(), body: 'Unauthorized' }),
-      { name: 'DiscoveryError' },
+      rejection,
     );
     const input = { clientId: randomUUID(), body: 'Hello from a fictional builder.' };
     const one = await repository.send(first, match.id, input);
     assert.equal(one.sequence, 1);
     assert.equal((await repository.send(first, match.id, input)).id, one.id);
-    await assert.rejects(repository.send(first, match.id, { ...input, body: 'Changed payload.' }), {
-      name: 'DiscoveryError',
-    });
+    await assert.rejects(
+      repository.send(first, match.id, { ...input, body: 'Changed payload.' }),
+      rejection,
+    );
     const two = await repository.send(second, match.id, {
       clientId: randomUUID(),
       body: 'A fictional response.',
@@ -80,20 +80,16 @@ try {
     );
     await tx.insert(userBlocks).values({ userId: second, blockedUserId: first });
     for (const id of [first, second]) {
-      await assert.rejects(repository.history(id, match.id, { limit: 50 }), {
-        name: 'DiscoveryError',
-      });
+      await assert.rejects(repository.history(id, match.id, { limit: 50 }), rejection);
       await assert.rejects(
         repository.send(id, match.id, { clientId: randomUUID(), body: 'Blocked' }),
-        { name: 'DiscoveryError' },
+        rejection,
       );
       assert.equal(await repository.canAccess(id, match.id), false);
     }
     await tx.delete(userBlocks).where(eq(userBlocks.userId, second));
     await repository.unmatch(first, match.id);
-    await assert.rejects(repository.history(second, match.id, { limit: 50 }), {
-      name: 'DiscoveryError',
-    });
+    await assert.rejects(repository.history(second, match.id, { limit: 50 }), rejection);
     console.log(
       'Messaging integration passed: membership, guarded retry, sequence/history, atomic outbox, block, unmatch; fixtures rolled back.',
     );

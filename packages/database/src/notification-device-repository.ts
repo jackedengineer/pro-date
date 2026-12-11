@@ -5,32 +5,16 @@ import type {
   NotificationDeviceReceipt,
 } from '@pro-date/contracts';
 import { sql } from 'drizzle-orm';
-import type { ProDateDatabase } from './client.js';
-import { DiscoveryError } from './discovery-repository.js';
+import type { DatabaseError } from 'pg';
+import { queryRows, requireRow, type Database } from './client.js';
+import { conflict } from './discovery-repository.js';
+import type { notificationDevices } from './schema.js';
 
-type Transaction = Parameters<Parameters<ProDateDatabase['transaction']>[0]>[0];
 type Action = 'REGISTER' | 'REVOKE';
-export interface DeviceBinding extends Record<string, unknown> {
-  installationId: string;
-  ownerId: string;
-  secretHash: string;
-  generation: number;
-  token: string | null;
-  platform: string;
-  projectId: string;
-  expiresAt: Date;
-  revokedAt: Date | null;
-  lastOperationId: string;
-  lastRequestHash: string;
-  updatedAt: Date;
-}
+export type DeviceBinding = typeof notificationDevices.$inferSelect;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const conflict = () =>
-  new DiscoveryError(
-    'CONFLICT',
-    409,
-    'Device registration changed. Refresh this installation before retrying.',
-  );
+const bindingChanged = () =>
+  conflict('Device registration changed. Refresh this installation before retrying.');
 
 /** Internal policy, after the external contract has been validated. */
 export function decideDeviceOperation(
@@ -42,46 +26,32 @@ export function decideDeviceOperation(
   action: Action,
 ): 'CREATE' | 'WRITE' | 'REPLAY' {
   if (row === null) {
-    if (action !== 'REGISTER' || input.expectedVersion !== 0) throw conflict();
+    if (action !== 'REGISTER' || input.expectedVersion !== 0) throw bindingChanged();
     return 'CREATE';
   }
   // Both buffers are SHA-256 hashes. Source: https://nodejs.org/download/release/v24.14.0/docs/api/crypto.html#cryptotimingsafeequala-b
   if (!timingSafeEqual(Buffer.from(row.secretHash, 'hex'), Buffer.from(secretHash, 'hex')))
-    throw conflict();
+    throw bindingChanged();
   if (row.lastOperationId === input.operationId) {
-    if (row.ownerId !== ownerId || row.lastRequestHash !== requestHash) throw conflict();
+    if (row.ownerId !== ownerId || row.lastRequestHash !== requestHash) throw bindingChanged();
     return 'REPLAY';
   }
   if (row.generation !== input.expectedVersion || (action === 'REVOKE' && row.ownerId !== ownerId))
-    throw conflict();
+    throw bindingChanged();
   return 'WRITE';
 }
 
+/** Drizzle wraps driver errors, so the violation is either the error itself or its cause. */
 function tokenConflict(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  if (
-    'code' in error &&
-    error.code === '23505' &&
-    'constraint' in error &&
-    error.constraint === 'notification_devices_active_token_unique'
-  )
-    return true;
-  return (
-    'cause' in error &&
-    error.cause !== error &&
-    typeof error.cause === 'object' &&
-    error.cause !== null &&
-    'code' in error.cause &&
-    error.cause.code === '23505' &&
-    'constraint' in error.cause &&
-    error.cause.constraint === 'notification_devices_active_token_unique'
+  const failure = error as Partial<DatabaseError> | null | undefined;
+  return [failure, failure?.cause as typeof failure].some(
+    (candidate) =>
+      candidate?.code === '23505' &&
+      candidate.constraint === 'notification_devices_active_token_unique',
   );
 }
 
-export function createNotificationDeviceRepository(
-  database: ProDateDatabase | Transaction,
-  now = () => new Date(),
-) {
+export function createNotificationDeviceRepository(database: Database, now = () => new Date()) {
   async function change(
     ownerId: string,
     installationId: string,
@@ -114,12 +84,13 @@ export function createNotificationDeviceRepository(
         // A row lock cannot protect an absent installation. Hash collisions only serialize unrelated operations.
         // Source: https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS
         await tx.execute(sql`select pg_advisory_xact_lock(16909060, hashtext(${installationId}))`);
-        const [row] = (
-          await tx.execute<DeviceBinding>(sql`select installation_id as "installationId", owner_id as "ownerId", secret_hash as "secretHash",
+        const [row] = await queryRows<DeviceBinding>(
+          tx,
+          sql`select installation_id as "installationId", owner_id as "ownerId", secret_hash as "secretHash",
           generation, token, platform, project_id as "projectId", expires_at as "expiresAt", revoked_at as "revokedAt",
           last_operation_id as "lastOperationId", last_request_hash as "lastRequestHash", updated_at as "updatedAt"
-          from notification_devices where installation_id = ${installationId}::uuid for update`)
-        ).rows;
+          from notification_devices where installation_id = ${installationId}::uuid for update`,
+        );
         const decision = decideDeviceOperation(
           row ?? null,
           ownerId,
@@ -136,20 +107,16 @@ export function createNotificationDeviceRepository(
             isRegistered: row!.token !== null && row!.revokedAt === null && row!.expiresAt > at,
           };
         const version = (row?.generation ?? 0) + 1;
-        if (version > 2147483647) throw conflict();
+        if (version > 2147483647) throw bindingChanged();
         if (registration !== null) {
-          const [count] = (
-            await tx.execute<
-              { count: number } & Record<string, unknown>
-            >(sql`select count(*)::integer as count from notification_devices
+          const active = await queryRows<{ count: number }>(
+            tx,
+            sql`select count(*)::integer as count from notification_devices
             where owner_id = ${ownerId}::uuid and installation_id <> ${installationId}::uuid and token is not null
-            and revoked_at is null and expires_at > ${at}`)
-          ).rows;
-          if (count === undefined) throw new Error('Device eligibility could not be established.');
-          if (count.count >= 5)
-            throw new DiscoveryError(
-              'CONFLICT',
-              409,
+            and revoked_at is null and expires_at > ${at}`,
+          );
+          if (requireRow(active, 'Device eligibility could not be established.').count >= 5)
+            throw conflict(
               'Five devices are already registered. Revoke one before adding another.',
             );
           const unchanged =
@@ -184,7 +151,7 @@ export function createNotificationDeviceRepository(
         return { installationId, version, isRegistered: registration !== null };
       });
     } catch (error: unknown) {
-      if (tokenConflict(error)) throw conflict();
+      if (tokenConflict(error)) throw bindingChanged();
       throw error;
     }
   }

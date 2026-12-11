@@ -1,6 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { ProDateDatabase } from './client.js';
-type Transaction = Parameters<Parameters<ProDateDatabase['transaction']>[0]>[0];
+import { queryRows, type Database } from './client.js';
 
 export interface NotificationReceiptWork extends Record<string, unknown> {
   attemptId: string;
@@ -10,11 +9,12 @@ export interface NotificationReceiptWork extends Record<string, unknown> {
   leaseUntil: Date;
   expiresAt: Date;
 }
-export function createNotificationReceiptRepository(database: ProDateDatabase | Transaction) {
+export function createNotificationReceiptRepository(database: Database) {
   return {
-    async claim() {
-      return (
-        await database.execute<NotificationReceiptWork>(sql`with due as (
+    claim: () =>
+      queryRows<NotificationReceiptWork>(
+        database,
+        sql`with due as (
         select id from notification_attempts where receipt_status = 'PENDING'
         and receipt_due_at <= clock_timestamp() and receipt_expires_at > clock_timestamp()
         order by receipt_due_at, id limit 4 for update skip locked
@@ -23,9 +23,8 @@ export function createNotificationReceiptRepository(database: ProDateDatabase | 
         from due where a.id = due.id returning a.*
       ) select a.id as "attemptId", a.ticket_id as "ticketId", j.device_id as "deviceId", j.device_generation as "deviceGeneration",
         a.receipt_due_at as "leaseUntil", a.receipt_expires_at as "expiresAt"
-        from claimed a join message_notification_jobs j on j.id = a.job_id`)
-      ).rows;
-    },
+        from claimed a join message_notification_jobs j on j.id = a.job_id`,
+      ),
     async finish(
       work: NotificationReceiptWork,
       status: 'OK' | 'ERROR' | 'PENDING',

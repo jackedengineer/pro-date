@@ -7,14 +7,11 @@ import type {
   PreferencesUpdate,
   ProfileResponse,
 } from '@pro-date/contracts';
-import { eq, sql } from 'drizzle-orm';
+import { eq, sql, type SQL } from 'drizzle-orm';
 
-import type { ProDateDatabase } from './client.js';
+import { requireRow, type Database } from './client.js';
 import { snapToPrivacyGrid } from './location-privacy.js';
 import { profiles, users } from './schema.js';
-
-type ProfileInsertDatabase = Pick<ProDateDatabase, 'insert'>;
-type ProfileUpdateDatabase = Pick<ProDateDatabase, 'update'>;
 
 export type ProfileCheckpointRecord = ProfileResponse['data'];
 
@@ -34,30 +31,21 @@ const profileDraftSelection = {
   relationshipIntent: profiles.relationshipIntent,
 };
 
+type ProfileColumns = Omit<typeof profiles.$inferInsert, 'userId' | 'location'> & {
+  location?: SQL;
+};
+type ProfileDraft = Awaited<ReturnType<typeof buildProfileUpsertQuery>>[number];
+
 function formatLocationLabel(locality: string | null, region: string | null): string | null {
   const parts = [locality, region].filter(
-    (part, index, values): part is string => part !== null && values.indexOf(part) === index,
+    (part, index, values) => part !== null && values.indexOf(part) === index,
   );
 
   return parts.length === 0 ? null : parts.join(', ');
 }
 
-function toProfileCheckpoint(
-  profile: {
-    arePronounsVisible: boolean;
-    birthDate: string | null;
-    displayName: string | null;
-    genderIdentity: string | null;
-    hasLocation: boolean;
-    heightCm: number | null;
-    interestedIn: string[];
-    isGenderVisible: boolean;
-    isHeightVisible: boolean;
-    locationLocality: string | null;
-    locationRegion: string | null;
-    pronouns: string | null;
-    relationshipIntent: string | null;
-  },
+export function toProfileCheckpoint(
+  profile: ProfileDraft,
   progress: Pick<ProfileCheckpointRecord, 'onboardingStatus' | 'onboardingStep'>,
 ): ProfileCheckpointRecord {
   return {
@@ -79,47 +67,10 @@ function toProfileCheckpoint(
 }
 
 export function buildProfileUpsertQuery(
-  database: ProfileInsertDatabase,
+  database: Database,
   userId: string,
-  displayName: string,
+  values: ProfileColumns,
 ) {
-  return database
-    .insert(profiles)
-    .values({ displayName, userId })
-    .onConflictDoUpdate({
-      set: { displayName, updatedAt: sql`now()` },
-      target: profiles.userId,
-    })
-    .returning(profileDraftSelection);
-}
-
-export function buildBirthDateUpsertQuery(
-  database: ProfileInsertDatabase,
-  userId: string,
-  birthDate: string,
-) {
-  return database
-    .insert(profiles)
-    .values({ birthDate, userId })
-    .onConflictDoUpdate({
-      set: { birthDate, updatedAt: sql`now()` },
-      target: profiles.userId,
-    })
-    .returning(profileDraftSelection);
-}
-
-export function buildIdentityUpsertQuery(
-  database: ProfileInsertDatabase,
-  userId: string,
-  identity: IdentityUpdate,
-) {
-  const values = {
-    arePronounsVisible: identity.arePronounsVisible,
-    genderIdentity: identity.genderIdentity,
-    isGenderVisible: identity.isGenderVisible,
-    pronouns: identity.pronouns,
-  };
-
   return database
     .insert(profiles)
     .values({ ...values, userId })
@@ -127,61 +78,24 @@ export function buildIdentityUpsertQuery(
     .returning(profileDraftSelection);
 }
 
-export function buildPreferencesUpsertQuery(
-  database: ProfileInsertDatabase,
-  userId: string,
-  preferences: PreferencesUpdate,
-) {
-  const values = {
-    interestedIn: preferences.interestedIn,
-    relationshipIntent: preferences.relationshipIntent,
-  };
-
-  return database
-    .insert(profiles)
-    .values({ ...values, userId })
-    .onConflictDoUpdate({ set: { ...values, updatedAt: sql`now()` }, target: profiles.userId })
-    .returning(profileDraftSelection);
-}
-
-export function buildLocationUpsertQuery(
-  database: ProfileInsertDatabase,
-  userId: string,
-  location: LocationUpdate,
-) {
+export function locationColumns(location: LocationUpdate) {
   // Never persist device precision: discovery radius checks would expose it (see location-privacy).
   const { latitude, longitude } = snapToPrivacyGrid(location);
-  const point = sql`ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography`;
-  const values = {
-    location: point,
+  return {
+    location: sql`ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography`,
     locationCountryCode: location.countryCode,
     locationLocality: location.locality,
     locationRegion: location.region,
   };
-
-  return database
-    .insert(profiles)
-    .values({ ...values, userId })
-    .onConflictDoUpdate({ set: { ...values, updatedAt: sql`now()` }, target: profiles.userId })
-    .returning(profileDraftSelection);
 }
 
-export function buildHeightUpsertQuery(
-  database: ProfileInsertDatabase,
-  userId: string,
-  height: HeightUpdate,
-) {
-  const values = { heightCm: height.centimeters, isHeightVisible: height.isVisible };
-
-  return database
-    .insert(profiles)
-    .values({ ...values, userId })
-    .onConflictDoUpdate({ set: { ...values, updatedAt: sql`now()` }, target: profiles.userId })
-    .returning(profileDraftSelection);
-}
+export const heightColumns = (height: HeightUpdate) => ({
+  heightCm: height.centimeters,
+  isHeightVisible: height.isVisible,
+});
 
 export function buildOnboardingProgressQuery(
-  database: ProfileUpdateDatabase,
+  database: Database,
   userId: string,
   nextStep: OnboardingStep,
 ) {
@@ -193,121 +107,56 @@ export function buildOnboardingProgressQuery(
       updatedAt: sql`now()`,
     })
     .where(eq(users.id, userId))
-    .returning({
-      onboardingStatus: users.onboardingStatus,
-      onboardingStep: users.onboardingStep,
-    });
+    .returning({ onboardingStatus: users.onboardingStatus, onboardingStep: users.onboardingStep });
 }
 
-export function createProfileRepository(database: ProDateDatabase) {
+export const requireProgress = <Progress>(rows: Progress[]) =>
+  requireRow(rows, 'The onboarding checkpoint could not be persisted.');
+
+const isBlank = (value: unknown) =>
+  value === null || value === false || (Array.isArray(value) && value.length === 0);
+
+export function createProfileRepository(database: Database) {
+  /** Saves one onboarding answer and moves the member on, unless its columns came back blank. */
+  const save = (
+    userId: string,
+    values: ProfileColumns,
+    nextStep: OnboardingStep,
+    columns: (keyof ProfileDraft)[],
+    answer: string,
+  ) =>
+    database.transaction(async (transaction) => {
+      const [profile] = await buildProfileUpsertQuery(transaction, userId, values);
+      const progress = await buildOnboardingProgressQuery(transaction, userId, nextStep);
+      if (profile === undefined || columns.some((column) => isBlank(profile[column])))
+        throw new Error(`The ${answer} could not be persisted.`);
+      return toProfileCheckpoint(profile, requireProgress(progress));
+    });
+
   return {
-    async saveDisplayName(userId: string, displayName: string): Promise<ProfileCheckpointRecord> {
-      return database.transaction(async (transaction) => {
-        const [profile] = await buildProfileUpsertQuery(transaction, userId, displayName);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'BIRTHDAY');
-
-        if (profile?.displayName === null || profile?.displayName === undefined) {
-          throw new Error('The profile could not be persisted.');
-        }
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        return toProfileCheckpoint(profile, progress);
-      });
-    },
-
-    async saveBirthDate(userId: string, birthDate: string): Promise<ProfileCheckpointRecord> {
-      return database.transaction(async (transaction) => {
-        const [profile] = await buildBirthDateUpsertQuery(transaction, userId, birthDate);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'IDENTITY');
-
-        if (profile?.birthDate === null || profile?.birthDate === undefined) {
-          throw new Error('The birthday could not be persisted.');
-        }
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        return toProfileCheckpoint(profile, progress);
-      });
-    },
-
-    async saveIdentity(userId: string, identity: IdentityUpdate): Promise<ProfileCheckpointRecord> {
-      return database.transaction(async (transaction) => {
-        const [profile] = await buildIdentityUpsertQuery(transaction, userId, identity);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'PREFERENCES');
-
-        if (profile === undefined || profile.genderIdentity === null || profile.pronouns === null) {
-          throw new Error('The identity details could not be persisted.');
-        }
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        return toProfileCheckpoint(profile, progress);
-      });
-    },
-
-    async savePreferences(
-      userId: string,
-      preferences: PreferencesUpdate,
-    ): Promise<ProfileCheckpointRecord> {
-      return database.transaction(async (transaction) => {
-        const [profile] = await buildPreferencesUpsertQuery(transaction, userId, preferences);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'LOCATION');
-
-        if (
-          profile === undefined ||
-          profile.relationshipIntent === null ||
-          profile.interestedIn.length === 0
-        ) {
-          throw new Error('The dating preferences could not be persisted.');
-        }
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        return toProfileCheckpoint(profile, progress);
-      });
-    },
-
-    async saveLocation(userId: string, location: LocationUpdate): Promise<ProfileCheckpointRecord> {
-      return database.transaction(async (transaction) => {
-        const [profile] = await buildLocationUpsertQuery(transaction, userId, location);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'DETAILS');
-
-        if (profile?.hasLocation !== true || profile.locationLocality === null) {
-          throw new Error('The location could not be persisted.');
-        }
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        return toProfileCheckpoint(profile, progress);
-      });
-    },
-
-    async saveHeight(userId: string, height: HeightUpdate): Promise<ProfileCheckpointRecord> {
-      return database.transaction(async (transaction) => {
-        const [profile] = await buildHeightUpsertQuery(transaction, userId, height);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'PHOTOS');
-
-        if (profile?.heightCm === null || profile?.heightCm === undefined) {
-          throw new Error('The height could not be persisted.');
-        }
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        return toProfileCheckpoint(profile, progress);
-      });
-    },
+    saveDisplayName: (userId: string, displayName: string) =>
+      save(userId, { displayName }, 'BIRTHDAY', ['displayName'], 'profile'),
+    saveBirthDate: (userId: string, birthDate: string) =>
+      save(userId, { birthDate }, 'IDENTITY', ['birthDate'], 'birthday'),
+    saveIdentity: (userId: string, identity: IdentityUpdate) =>
+      save(userId, identity, 'PREFERENCES', ['genderIdentity', 'pronouns'], 'identity details'),
+    savePreferences: (userId: string, preferences: PreferencesUpdate) =>
+      save(
+        userId,
+        preferences,
+        'LOCATION',
+        ['relationshipIntent', 'interestedIn'],
+        'dating preferences',
+      ),
+    saveLocation: (userId: string, location: LocationUpdate) =>
+      save(
+        userId,
+        locationColumns(location),
+        'DETAILS',
+        ['hasLocation', 'locationLocality'],
+        'location',
+      ),
+    saveHeight: (userId: string, height: HeightUpdate) =>
+      save(userId, heightColumns(height), 'PHOTOS', ['heightCm'], 'height'),
   };
 }

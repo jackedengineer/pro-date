@@ -1,26 +1,31 @@
-import { CONVERSATION_UNAVAILABLE } from '@pro-date/contracts';
-import type {
-  Message,
-  InteractionChangesQuery,
-  SetMessageReaction,
-  MessageHistoryQuery,
-  SendMessage,
+import {
+  CONVERSATION_UNAVAILABLE,
+  type InteractionChangesQuery,
+  type Message,
+  type MessageHistoryQuery,
+  type SendMessage,
+  type SetMessageReaction,
 } from '@pro-date/contracts';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 
-import type { ProDateDatabase } from './client.js';
-import { DiscoveryError, type PagePosition } from './discovery-repository.js';
+import { queryRows, requireRow, type Database, type Transaction } from './client.js';
+import {
+  conflict,
+  DiscoveryError,
+  rateLimited,
+  type PagePosition,
+} from './discovery-repository.js';
 import { matches, messageOutbox, messageReplies, messages, users } from './schema.js';
 import { buildEnqueueNotifications } from './notification-job-repository.js';
 import {
   buildInteractionChangesQuery,
+  readInteractionRevision,
   readMessageContexts,
   writeReaction,
+  type InteractionFeatures,
 } from './message-interactions.js';
 
-type Transaction = Parameters<Parameters<ProDateDatabase['transaction']>[0]>[0];
-type MatchRow = typeof matches.$inferSelect;
-export interface ConversationRecord extends Record<string, unknown> {
+export interface ConversationRecord {
   id: string;
   memberId: string;
   displayName: string;
@@ -54,51 +59,69 @@ export function buildMessageHistoryQuery(
     limit ${query.limit + 1}`;
 }
 
-// Share/update locks use the same member ordering as block/report and match creation.
-// Access is rechecked after acquiring locks, making a committed block authoritative.
-export async function requireConversationAccess(
-  tx: Transaction,
+/**
+ * Opens a transaction, proves the viewer still belongs to the conversation, then runs the work.
+ * Share/update locks use the same member ordering as block/report and match creation.
+ * Access is rechecked after acquiring locks, making a committed block authoritative.
+ */
+export const withConversation = <Result>(
+  database: Database,
   viewerId: string,
   id: string,
-  write: boolean,
-): Promise<MatchRow> {
-  const [candidate] = await tx
-    .select()
-    .from(matches)
-    .where(
-      and(
-        eq(matches.id, id),
-        sql`(${matches.firstUserId} = ${viewerId}::uuid or ${matches.secondUserId} = ${viewerId}::uuid)`,
-      ),
-    )
-    .limit(1);
-  if (candidate === undefined) throw unavailable();
-  await tx
-    .select({ id: users.id })
-    .from(users)
-    .where(inArray(users.id, [candidate.firstUserId, candidate.secondUserId]))
-    .orderBy(asc(users.id))
-    .for(write ? 'update' : 'share');
-  const result = await tx.execute(buildConversationAccessQuery(viewerId, id));
-  if (result.rows.length === 0) throw unavailable();
-  const [current] = await tx
-    .select()
-    .from(matches)
-    .where(eq(matches.id, id))
-    .for(write ? 'update' : 'share');
-  if (current === undefined || current.unmatchedAt !== null) throw unavailable();
-  return current;
-}
+  lock: 'share' | 'update',
+  run: (tx: Transaction, match: typeof matches.$inferSelect) => Result | Promise<Result>,
+) =>
+  database.transaction(async (tx) => {
+    const [candidate] = await tx
+      .select()
+      .from(matches)
+      .where(
+        and(
+          eq(matches.id, id),
+          sql`(${matches.firstUserId} = ${viewerId}::uuid or ${matches.secondUserId} = ${viewerId}::uuid)`,
+        ),
+      )
+      .limit(1);
+    if (candidate === undefined) throw unavailable();
+    await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(inArray(users.id, [candidate.firstUserId, candidate.secondUserId]))
+      .orderBy(asc(users.id))
+      .for(lock);
+    const accessible = await queryRows(tx, buildConversationAccessQuery(viewerId, id));
+    if (accessible.length === 0) throw unavailable();
+    const [current] = await tx.select().from(matches).where(eq(matches.id, id)).for(lock);
+    if (current === undefined || current.unmatchedAt !== null) throw unavailable();
+    return run(tx, current);
+  });
 const unavailable = () =>
   new DiscoveryError(CONVERSATION_UNAVAILABLE, 404, 'This conversation is no longer available.');
+const featureUnavailable = (feature: string) =>
+  new DiscoveryError('PROFILE_UNAVAILABLE', 503, `${feature} unavailable right now.`);
 const toMessage = (row: typeof messages.$inferSelect): Message => ({
   ...row,
   createdAt: row.createdAt.toISOString(),
 });
 
-function conversationQuery(viewerId: string, id?: string, position?: PagePosition, limit = 20) {
+interface ConversationRow extends Omit<ConversationRecord, 'lastMessage'>, Record<string, unknown> {
+  lastId: string | null;
+  lastSenderId: string;
+  lastClientId: string;
+  lastSequence: number;
+  lastBody: string;
+  lastCreatedAt: string;
+}
+async function findConversations(
+  database: Database,
+  viewerId: string,
+  filter: { id?: string; position?: PagePosition | undefined; limit: number },
+) {
+  const { id, position, limit } = filter;
   // One lead photo and one latest message per row; no full profile/media payload.
-  return sql`select m.id, p.user_id as "memberId", coalesce(p.display_name, 'Member') as "displayName",
+  const rows = await queryRows<ConversationRow>(
+    database,
+    sql`select m.id, p.user_id as "memberId", coalesce(p.display_name, 'Member') as "displayName",
     ph.provider_public_id as "photoPublicId", ph.provider_version::float8 as "photoVersion",
     to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "createdAt",
     to_char(coalesce(last.created_at, m.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "activityAt",
@@ -112,118 +135,74 @@ function conversationQuery(viewerId: string, id?: string, position?: PagePositio
     and m.unmatched_at is null and ${noBlocks}
     ${id === undefined ? sql`` : sql`and m.id = ${id}::uuid`}
     ${position?.at === undefined ? sql`` : sql`and (coalesce(last.created_at, m.created_at), m.id) < (${position.at}::timestamptz, ${position.id}::uuid)`}
-    order by coalesce(last.created_at, m.created_at) desc, m.id desc limit ${limit + 1}`;
+    order by coalesce(last.created_at, m.created_at) desc, m.id desc limit ${limit + 1}`,
+  );
+  return rows.map(
+    ({
+      lastId,
+      lastSenderId,
+      lastClientId,
+      lastSequence,
+      lastBody,
+      lastCreatedAt,
+      ...conversation
+    }): ConversationRecord => ({
+      ...conversation,
+      lastMessage:
+        lastId === null
+          ? null
+          : {
+              id: lastId,
+              conversationId: conversation.id,
+              senderId: lastSenderId,
+              clientId: lastClientId,
+              sequence: lastSequence,
+              body: lastBody,
+              createdAt: lastCreatedAt,
+            },
+    }),
+  );
 }
-function assemble(row: Record<string, unknown>): ConversationRecord {
-  return {
-    id: row.id as string,
-    memberId: row.memberId as string,
-    displayName: row.displayName as string,
-    photoPublicId: row.photoPublicId as string | null,
-    photoVersion: row.photoVersion as number | null,
-    createdAt: row.createdAt as string,
-    activityAt: row.activityAt as string,
-    lastMessage:
-      row.lastId === null
-        ? null
-        : {
-            id: row.lastId as string,
-            conversationId: row.id as string,
-            senderId: row.lastSenderId as string,
-            clientId: row.lastClientId as string,
-            sequence: row.lastSequence as number,
-            body: row.lastBody as string,
-            createdAt: row.lastCreatedAt as string,
-          },
-  };
-}
-
 export function createMessagingRepository(
-  database: ProDateDatabase | Transaction,
-  notifications: {
+  database: Database,
+  features: InteractionFeatures & {
     notificationsEnabled: boolean;
     expoProjectId: string | null;
-    repliesEnabled?: boolean;
-    reactionsEnabled?: boolean;
-  } = {
-    notificationsEnabled: false,
-    expoProjectId: null,
-  },
+  } = { notificationsEnabled: false, expoProjectId: null },
 ) {
   return {
-    async capabilities(this: void, viewerId: string, id: string) {
-      await database.transaction((tx) => requireConversationAccess(tx, viewerId, id, false));
-      return {
-        replies: notifications.repliesEnabled === true,
-        reactions: notifications.reactionsEnabled === true,
-      };
-    },
-    async contexts(this: void, viewerId: string, id: string, ids: string[]) {
-      return database.transaction(async (tx) => {
-        await requireConversationAccess(tx, viewerId, id, false);
-        if (!notifications.repliesEnabled && !notifications.reactionsEnabled)
-          throw new DiscoveryError(
-            'PROFILE_UNAVAILABLE',
-            503,
-            'Message context is unavailable right now.',
-          );
-        return readMessageContexts(tx, id, ids, notifications);
-      });
-    },
-    async setReaction(
-      this: void,
-      viewerId: string,
-      id: string,
-      messageId: string,
-      input: SetMessageReaction,
-    ) {
-      return database.transaction(async (tx) => {
-        await requireConversationAccess(tx, viewerId, id, true);
-        if (!notifications.reactionsEnabled)
-          throw new DiscoveryError(
-            'PROFILE_UNAVAILABLE',
-            503,
-            'Reactions are unavailable right now.',
-          );
+    capabilities: (viewerId: string, id: string) =>
+      withConversation(database, viewerId, id, 'share', () => ({
+        replies: features.repliesEnabled === true,
+        reactions: features.reactionsEnabled === true,
+      })),
+    contexts: (viewerId: string, id: string, ids: string[]) =>
+      withConversation(database, viewerId, id, 'share', async (tx) => {
+        if (!features.repliesEnabled && !features.reactionsEnabled)
+          throw featureUnavailable('Message context is');
+        return readMessageContexts(tx, id, ids, features);
+      }),
+    setReaction: (viewerId: string, id: string, messageId: string, input: SetMessageReaction) =>
+      withConversation(database, viewerId, id, 'update', async (tx) => {
+        if (!features.reactionsEnabled) throw featureUnavailable('Reactions are');
         await writeReaction(tx, viewerId, id, messageId, input);
-        const result = await readMessageContexts(tx, id, [messageId], notifications);
-        if (result.data[0] === undefined) throw unavailable();
-        return result.data[0];
-      });
-    },
-    async interactionChanges(
-      this: void,
-      viewerId: string,
-      id: string,
-      query: InteractionChangesQuery,
-    ) {
-      return database.transaction(async (tx) => {
-        await requireConversationAccess(tx, viewerId, id, false);
-        if (!notifications.reactionsEnabled)
-          throw new DiscoveryError(
-            'PROFILE_UNAVAILABLE',
-            503,
-            'Reactions are unavailable right now.',
-          );
-        const rows = (
-          await tx.execute<{ messageId: string; revision: number } & Record<string, unknown>>(
-            buildInteractionChangesQuery(id, query),
-          )
-        ).rows;
+        const { data } = await readMessageContexts(tx, id, [messageId], features);
+        if (data[0] === undefined) throw unavailable();
+        return data[0];
+      }),
+    interactionChanges: (viewerId: string, id: string, query: InteractionChangesQuery) =>
+      withConversation(database, viewerId, id, 'share', async (tx) => {
+        if (!features.reactionsEnabled) throw featureUnavailable('Reactions are');
+        const rows = await queryRows<{ messageId: string; revision: number }>(
+          tx,
+          buildInteractionChangesQuery(id, query),
+        );
         const ids = [...new Set(rows.slice(0, query.limit).map((row) => row.messageId))];
         // The empty-page watermark is read under the same membership locks as populated pages.
         const page =
           ids.length > 0
-            ? await readMessageContexts(tx, id, ids, notifications)
-            : {
-                data: [],
-                revision:
-                  (
-                    await tx.execute<{ revision: number } & Record<string, unknown>>(
-                      sql`select revision::float8 as revision from conversation_interactions where conversation_id = ${id}::uuid`,
-                    )
-                  ).rows[0]?.revision ?? 0,
-              };
+            ? await readMessageContexts(tx, id, ids, features)
+            : { data: [], revision: await readInteractionRevision(tx, id) };
         if (query.afterRevision > page.revision)
           throw new DiscoveryError(
             'INVALID_CURSOR',
@@ -235,74 +214,50 @@ export function createMessagingRepository(
           latestRevision: page.revision,
           nextRevision: rows.length > query.limit ? rows[query.limit - 1]!.revision : page.revision,
         };
-      });
-    },
-    async conversations(this: void, viewerId: string, limit: number, position?: PagePosition) {
-      return (
-        await database.execute(conversationQuery(viewerId, undefined, position, limit))
-      ).rows.map(assemble);
-    },
-    async conversation(this: void, viewerId: string, id: string) {
-      return database.transaction(async (tx) => {
-        await requireConversationAccess(tx, viewerId, id, false);
-        const [row] = (await tx.execute(conversationQuery(viewerId, id))).rows;
-        if (row === undefined) throw unavailable();
-        return assemble(row);
-      });
-    },
-    async history(
-      this: void,
-      viewerId: string,
-      id: string,
-      query: MessageHistoryQuery,
-      beforeSequence?: number,
-    ) {
-      return database.transaction(async (tx) => {
-        const match = await requireConversationAccess(tx, viewerId, id, false);
-        const rows = (
-          await tx.execute<Message & Record<string, unknown>>(
-            buildMessageHistoryQuery(id, query, beforeSequence),
-          )
-        ).rows;
-        return { rows, latestSequence: match.lastMessageSequence };
-      });
-    },
-    async send(this: void, viewerId: string, id: string, input: SendMessage): Promise<Message> {
-      return database.transaction(async (tx) => {
-        const match = await requireConversationAccess(tx, viewerId, id, true);
-        if (input.replyToMessageId !== undefined && !notifications.repliesEnabled)
-          throw new DiscoveryError(
-            'PROFILE_UNAVAILABLE',
-            503,
-            'Replies are unavailable right now.',
-          );
+      }),
+    conversations: (viewerId: string, limit: number, position?: PagePosition) =>
+      findConversations(database, viewerId, { limit, position }),
+    conversation: (viewerId: string, id: string) =>
+      withConversation(database, viewerId, id, 'share', async (tx) => {
+        const [conversation] = await findConversations(tx, viewerId, { id, limit: 20 });
+        if (conversation === undefined) throw unavailable();
+        return conversation;
+      }),
+    history: (viewerId: string, id: string, query: MessageHistoryQuery, beforeSequence?: number) =>
+      withConversation(database, viewerId, id, 'share', async (tx, match) => ({
+        rows: await queryRows<Message>(tx, buildMessageHistoryQuery(id, query, beforeSequence)),
+        latestSequence: match.lastMessageSequence,
+      })),
+    send: (viewerId: string, id: string, input: SendMessage): Promise<Message> =>
+      withConversation(database, viewerId, id, 'update', async (tx, match) => {
+        const { body, clientId, replyToMessageId } = input;
+        if (replyToMessageId !== undefined && !features.repliesEnabled)
+          throw featureUnavailable('Replies are');
         const [existing] = await tx
           .select()
           .from(messages)
-          .where(and(eq(messages.senderId, viewerId), eq(messages.clientId, input.clientId)))
+          .where(and(eq(messages.senderId, viewerId), eq(messages.clientId, clientId)))
           .limit(1);
         if (existing !== undefined) {
-          const target = notifications.repliesEnabled
-            ? (
-                await tx.execute<{ replyToMessageId: string } & Record<string, unknown>>(
-                  sql`select reply_to_message_id as "replyToMessageId" from message_replies where message_id = ${existing.id}::uuid`,
-                )
-              ).rows[0]?.replyToMessageId
-            : undefined;
+          const [target] = features.repliesEnabled
+            ? await queryRows<{ replyToMessageId: string }>(
+                tx,
+                sql`select reply_to_message_id as "replyToMessageId" from message_replies where message_id = ${existing.id}::uuid`,
+              )
+            : [];
           if (
             existing.conversationId !== id ||
-            existing.body !== input.body ||
-            target !== input.replyToMessageId
+            existing.body !== body ||
+            target?.replyToMessageId !== replyToMessageId
           )
-            throw new DiscoveryError('CONFLICT', 409, 'That message identifier was already used.');
+            throw conflict('That message identifier was already used.');
           return toMessage(existing);
         }
-        if (input.replyToMessageId !== undefined) {
-          const target = (
-            await tx.execute(
-              sql`select id from messages where conversation_id = ${id}::uuid and id = ${input.replyToMessageId}::uuid and sequence <= ${match.lastMessageSequence}`,
-            )
-          ).rows[0];
+        if (replyToMessageId !== undefined) {
+          const [target] = await queryRows(
+            tx,
+            sql`select id from messages where conversation_id = ${id}::uuid and id = ${replyToMessageId}::uuid and sequence <= ${match.lastMessageSequence}`,
+          );
           if (target === undefined)
             throw new DiscoveryError(
               'VALIDATION_ERROR',
@@ -310,67 +265,50 @@ export function createMessagingRepository(
               'Choose a saved message in this conversation to reply to.',
             );
         }
-        const [{ count }] = (
-          await tx.execute<{ count: number } & Record<string, unknown>>(sql`
+        const [recent] = await queryRows<{ count: number }>(
+          tx,
+          sql`
           select count(*)::integer as count from messages where sender_id = ${viewerId}::uuid
-          and created_at > clock_timestamp() - interval '1 minute'`)
-        ).rows as [{ count: number }];
-        if (count >= 60)
-          throw new DiscoveryError(
-            'RATE_LIMITED',
-            429,
-            'Take a moment before sending another message.',
-          );
+          and created_at > clock_timestamp() - interval '1 minute'`,
+        );
+        if (recent!.count >= 60) throw rateLimited('Take a moment before sending another message.');
         const sequence = match.lastMessageSequence + 1;
         await tx.update(matches).set({ lastMessageSequence: sequence }).where(eq(matches.id, id));
-        const [message] = await tx
+        const created = await tx
           .insert(messages)
-          .values({
-            conversationId: id,
-            senderId: viewerId,
-            clientId: input.clientId,
-            body: input.body,
-            sequence,
-          })
+          .values({ conversationId: id, senderId: viewerId, clientId, body, sequence })
           .returning();
-        if (message === undefined) throw new Error('Message persistence failed.');
-        if (input.replyToMessageId !== undefined)
-          await tx.insert(messageReplies).values({
-            messageId: message.id,
-            conversationId: id,
-            replyToMessageId: input.replyToMessageId,
-          });
+        const message = requireRow(created, 'Message persistence failed.');
+        if (replyToMessageId !== undefined)
+          await tx
+            .insert(messageReplies)
+            .values({ messageId: message.id, conversationId: id, replyToMessageId });
         await tx.insert(messageOutbox).values({ messageId: message.id });
-        if (notifications.notificationsEnabled && notifications.expoProjectId !== null) {
+        if (features.notificationsEnabled && features.expoProjectId !== null) {
           const recipientId =
             match.firstUserId === viewerId ? match.secondUserId : match.firstUserId;
           await tx.execute(
-            buildEnqueueNotifications(message.id, recipientId, notifications.expoProjectId),
+            buildEnqueueNotifications(message.id, recipientId, features.expoProjectId),
           );
         }
         return toMessage(message);
-      });
-    },
-    async unmatch(this: void, viewerId: string, id: string) {
-      await database.transaction(async (tx) => {
-        await requireConversationAccess(tx, viewerId, id, true);
+      }),
+    unmatch: (viewerId: string, id: string) =>
+      withConversation(database, viewerId, id, 'update', async (tx) => {
         await tx.update(matches).set({ unmatchedAt: new Date() }).where(eq(matches.id, id));
-      });
-    },
-    async canAccess(this: void, viewerId: string, id: string) {
-      return (await database.execute(buildConversationAccessQuery(viewerId, id))).rows.length > 0;
-    },
-    async claimEvents(this: void) {
-      return (
-        await database.execute<
-          {
-            messageId: string;
-            conversationId: string;
-            sequence: number;
-            firstUserId: string;
-            secondUserId: string;
-          } & Record<string, unknown>
-        >(sql`with pending as (
+      }),
+    canAccess: async (viewerId: string, id: string) =>
+      (await queryRows(database, buildConversationAccessQuery(viewerId, id))).length > 0,
+    claimEvents: () =>
+      queryRows<{
+        messageId: string;
+        conversationId: string;
+        sequence: number;
+        firstUserId: string;
+        secondUserId: string;
+      }>(
+        database,
+        sql`with pending as (
         select message_id from message_outbox where published_at is null
         and (leased_until is null or leased_until < clock_timestamp())
         order by created_at limit 50 for update skip locked
@@ -379,33 +317,31 @@ export function createMessagingRepository(
         from pending p where o.message_id = p.message_id returning o.message_id
       ) select msg.id as "messageId", msg.conversation_id as "conversationId", msg.sequence,
         m.first_user_id as "firstUserId", m.second_user_id as "secondUserId"
-        from claimed c join messages msg on msg.id = c.message_id join matches m on m.id = msg.conversation_id`)
-      ).rows;
-    },
-    async completeEvent(this: void, messageId: string) {
+        from claimed c join messages msg on msg.id = c.message_id join matches m on m.id = msg.conversation_id`,
+      ),
+    completeEvent: async (messageId: string) => {
       await database
         .update(messageOutbox)
         .set({ publishedAt: new Date(), leasedUntil: null })
         .where(eq(messageOutbox.messageId, messageId));
     },
-    async claimInteractionEvents(this: void) {
-      if (!notifications.reactionsEnabled) return [];
-      return (
-        await database.execute<
-          {
-            conversationId: string;
-            revision: number;
-            firstUserId: string;
-            secondUserId: string;
-          } & Record<string, unknown>
-        >(sql`with pending as (
+    claimInteractionEvents: async () => {
+      if (!features.reactionsEnabled) return [];
+      return queryRows<{
+        conversationId: string;
+        revision: number;
+        firstUserId: string;
+        secondUserId: string;
+      }>(
+        database,
+        sql`with pending as (
         select conversation_id,revision from message_interaction_events where published_at is null and (leased_until is null or leased_until < clock_timestamp()) order by created_at limit 50 for update skip locked
       ), claimed as (
         update message_interaction_events e set leased_until = clock_timestamp() + interval '30 seconds' from pending p where e.conversation_id = p.conversation_id and e.revision = p.revision returning e.conversation_id,e.revision
-      ) select c.conversation_id as "conversationId", c.revision::float8 as revision, m.first_user_id as "firstUserId", m.second_user_id as "secondUserId" from claimed c join matches m on m.id = c.conversation_id`)
-      ).rows;
+      ) select c.conversation_id as "conversationId", c.revision::float8 as revision, m.first_user_id as "firstUserId", m.second_user_id as "secondUserId" from claimed c join matches m on m.id = c.conversation_id`,
+      );
     },
-    async completeInteractionEvent(this: void, id: string, revision: number) {
+    completeInteractionEvent: async (id: string, revision: number) => {
       await database.execute(
         sql`update message_interaction_events set published_at = clock_timestamp(), leased_until = null where conversation_id = ${id}::uuid and revision = ${revision}`,
       );

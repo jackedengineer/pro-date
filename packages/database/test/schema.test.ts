@@ -1,4 +1,4 @@
-import { getTableConfig } from 'drizzle-orm/pg-core';
+import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,14 +10,13 @@ import {
   users,
 } from '../src/schema.js';
 
+const column = (table: PgTable, name: string) =>
+  getTableConfig(table).columns.find((candidate) => candidate.name === name);
+
 describe('users schema', () => {
   it('uses an internal UUID and a unique Clerk subject', () => {
-    const table = getTableConfig(users);
-    const id = table.columns.find((column) => column.name === 'id');
-    const clerkSubject = table.columns.find((column) => column.name === 'clerk_subject');
-
-    expect(id).toMatchObject({ hasDefault: true, notNull: true, primary: true });
-    expect(clerkSubject).toMatchObject({ isUnique: true, notNull: true });
+    expect(column(users, 'id')).toMatchObject({ hasDefault: true, notNull: true, primary: true });
+    expect(column(users, 'clerk_subject')).toMatchObject({ isUnique: true, notNull: true });
   });
 
   it('keeps the persisted onboarding states aligned with the API contract', () => {
@@ -46,32 +45,17 @@ describe('users schema', () => {
 
 describe('profiles schema', () => {
   it('stores one normalized profile draft per internal user', () => {
-    const table = getTableConfig(profiles);
-    const userId = table.columns.find((column) => column.name === 'user_id');
-    const birthDate = table.columns.find((column) => column.name === 'birth_date');
-    const displayName = table.columns.find((column) => column.name === 'display_name');
-    const genderIdentity = table.columns.find((column) => column.name === 'gender_identity');
-    const pronouns = table.columns.find((column) => column.name === 'pronouns');
-    const interestedIn = table.columns.find((column) => column.name === 'interested_in');
-    const relationshipIntent = table.columns.find(
-      (column) => column.name === 'relationship_intent',
-    );
-    const location = table.columns.find((column) => column.name === 'location');
-    const heightCm = table.columns.find((column) => column.name === 'height_cm');
+    const { foreignKeys, indexes } = getTableConfig(profiles);
 
-    expect(userId).toMatchObject({ notNull: true, primary: true });
-    expect(birthDate).toMatchObject({ dataType: 'string', notNull: false });
-    expect(displayName).toMatchObject({ notNull: false });
-    expect(genderIdentity).toMatchObject({ notNull: false });
-    expect(pronouns).toMatchObject({ notNull: false });
-    expect(interestedIn?.getSQLType()).toBe('varchar(24)[]');
-    expect(relationshipIntent).toMatchObject({ notNull: false });
-    expect(location?.getSQLType()).toBe('geography(point, 4326)');
-    expect(heightCm).toMatchObject({ dataType: 'number', notNull: false });
-    expect(table.indexes.some((index) => index.config.name === 'profiles_location_gist')).toBe(
-      true,
-    );
-    expect(table.foreignKeys).toHaveLength(1);
+    expect(column(profiles, 'user_id')).toMatchObject({ notNull: true, primary: true });
+    expect(column(profiles, 'birth_date')).toMatchObject({ dataType: 'string', notNull: false });
+    for (const name of ['display_name', 'gender_identity', 'pronouns', 'relationship_intent'])
+      expect(column(profiles, name)).toMatchObject({ notNull: false });
+    expect(column(profiles, 'interested_in')?.getSQLType()).toBe('varchar(24)[]');
+    expect(column(profiles, 'location')?.getSQLType()).toBe('geography(point, 4326)');
+    expect(column(profiles, 'height_cm')).toMatchObject({ dataType: 'number', notNull: false });
+    expect(indexes.map((index) => index.config.name)).toContain('profiles_location_gist');
+    expect(foreignKeys).toHaveLength(1);
   });
 
   it('uses relational PostgreSQL columns rather than document storage', () => {
@@ -84,25 +68,22 @@ describe('profiles schema', () => {
 
 describe('profile photos schema', () => {
   it('stores provider identity and presentation order relationally', () => {
-    const table = getTableConfig(profilePhotos);
-    const id = table.columns.find((column) => column.name === 'id');
-    const userId = table.columns.find((column) => column.name === 'user_id');
-    const providerAssetId = table.columns.find((column) => column.name === 'provider_asset_id');
-    const providerPublicId = table.columns.find((column) => column.name === 'provider_public_id');
-    const position = table.columns.find((column) => column.name === 'position');
+    const { checks, foreignKeys, uniqueConstraints } = getTableConfig(profilePhotos);
 
-    expect(id).toMatchObject({ hasDefault: true, notNull: true, primary: true });
-    expect(userId).toMatchObject({ notNull: true });
-    expect(providerAssetId).toMatchObject({ isUnique: true, notNull: true });
-    expect(providerPublicId).toMatchObject({ isUnique: true, notNull: true });
-    expect(position).toMatchObject({ dataType: 'number', notNull: true });
-    expect(table.foreignKeys).toHaveLength(1);
-    expect(
-      table.uniqueConstraints.some(
-        (constraint) => constraint.name === 'profile_photos_user_position_unique',
-      ),
-    ).toBe(true);
-    expect(table.checks.map((check) => check.name)).toEqual(
+    expect(column(profilePhotos, 'id')).toMatchObject({
+      notNull: true,
+      hasDefault: true,
+      primary: true,
+    });
+    expect(column(profilePhotos, 'user_id')).toMatchObject({ notNull: true });
+    for (const name of ['provider_asset_id', 'provider_public_id'])
+      expect(column(profilePhotos, name)).toMatchObject({ notNull: true, isUnique: true });
+    expect(column(profilePhotos, 'position')).toMatchObject({ notNull: true, dataType: 'number' });
+    expect(foreignKeys).toHaveLength(1);
+    expect(uniqueConstraints.map((constraint) => constraint.name)).toContain(
+      'profile_photos_user_position_unique',
+    );
+    expect(checks.map((check) => check.name)).toEqual(
       expect.arrayContaining([
         'profile_photos_bytes_check',
         'profile_photos_dimensions_check',
@@ -115,23 +96,20 @@ describe('profile photos schema', () => {
 
 describe('profile prompt answers schema', () => {
   it('stores ordered prompt answers without document columns', () => {
-    const table = getTableConfig(profilePromptAnswers);
-    const promptId = table.columns.find((column) => column.name === 'prompt_id');
-    const answer = table.columns.find((column) => column.name === 'answer');
+    const { checks, foreignKeys, uniqueConstraints } = getTableConfig(profilePromptAnswers);
 
-    expect(promptId?.getSQLType()).toBe('varchar(64)');
-    expect(answer?.getSQLType()).toBe('varchar(280)');
-    expect(table.foreignKeys).toHaveLength(1);
-    expect(table.uniqueConstraints.map((constraint) => constraint.name)).toEqual(
+    expect(column(profilePromptAnswers, 'prompt_id')?.getSQLType()).toBe('varchar(64)');
+    expect(column(profilePromptAnswers, 'answer')?.getSQLType()).toBe('varchar(280)');
+    expect(foreignKeys).toHaveLength(1);
+    expect(uniqueConstraints.map((constraint) => constraint.name)).toEqual(
       expect.arrayContaining([
         'profile_prompt_answers_user_prompt_unique',
         'profile_prompt_answers_user_position_unique',
       ]),
     );
-    expect(table.checks.map((constraint) => constraint.name)).toContain(
-      'profile_prompt_answers_position_check',
-    );
-    expect(table.checks.map((constraint) => constraint.name)).toEqual(
+    const checkNames = checks.map((check) => check.name);
+    expect(checkNames).toContain('profile_prompt_answers_position_check');
+    expect(checkNames).toEqual(
       expect.arrayContaining([
         'profile_prompt_answers_prompt_id_check',
         'profile_prompt_answers_answer_shape_check',

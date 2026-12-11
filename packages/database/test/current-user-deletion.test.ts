@@ -1,14 +1,13 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import { buildCurrentUserDeleteQuery } from '../src/current-user-repository.js';
 import * as schema from '../src/schema.js';
+import { mockDatabase } from './recording-database.js';
 
 describe('account deletion', () => {
   it('deletes exactly one member, identified by their verified sign-in subject', () => {
-    const database = drizzle.mock({ schema });
-    const { params, sql } = buildCurrentUserDeleteQuery(database, 'user_subject').toSQL();
+    const { params, sql } = buildCurrentUserDeleteQuery(mockDatabase, 'user_subject').toSQL();
 
     expect(sql).toContain('delete from "users"');
     expect(sql).toContain('where "users"."clerk_subject" = $1');

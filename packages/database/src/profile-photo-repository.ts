@@ -1,14 +1,9 @@
-import { PROFILE_PHOTO_MIN_COUNT, type OnboardingStep } from '@pro-date/contracts';
+import { PROFILE_PHOTO_MIN_COUNT } from '@pro-date/contracts';
 import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 
-import type { ProDateDatabase } from './client.js';
-import { buildOnboardingProgressQuery } from './profile-repository.js';
+import { queryRows, requireRow, type Database } from './client.js';
+import { buildOnboardingProgressQuery, requireProgress } from './profile-repository.js';
 import { profilePhotos, profiles, pullRequests } from './schema.js';
-
-type ProfilePhotoInsertDatabase = Pick<ProDateDatabase, 'insert'>;
-type ProfilePhotoReadDatabase = Pick<ProDateDatabase, 'select'>;
-type ProfilePhotoUpdateDatabase = Pick<ProDateDatabase, 'update'>;
-type ProfilePhotoDeleteDatabase = Pick<ProDateDatabase, 'delete'>;
 
 /** A published profile must keep its minimum photos; otherwise it silently leaves discovery. */
 export class ProfilePhotoMinimumError extends Error {
@@ -20,17 +15,6 @@ export class ProfilePhotoMinimumError extends Error {
 
 export function assertPhotoRemovalAllowed(isPublished: boolean, photoCount: number): void {
   if (isPublished && photoCount <= PROFILE_PHOTO_MIN_COUNT) throw new ProfilePhotoMinimumError();
-}
-
-export interface NewProfilePhotoRecord {
-  bytes: number;
-  format: string;
-  height: number;
-  position: number;
-  providerAssetId: string;
-  providerPublicId: string;
-  providerVersion: number;
-  width: number;
 }
 
 const profilePhotoSelection = {
@@ -45,12 +29,17 @@ const profilePhotoSelection = {
   width: profilePhotos.width,
 };
 
-export type ProfilePhotoRecord = {
-  [Key in keyof typeof profilePhotoSelection]: (typeof profilePhotoSelection)[Key]['_']['data'];
-};
+export type ProfilePhotoRecord = Pick<
+  typeof profilePhotos.$inferSelect,
+  keyof typeof profilePhotoSelection
+>;
+export type NewProfilePhotoRecord = Omit<ProfilePhotoRecord, 'id'>;
+
+const ownedPhoto = (userId: string, photoId: string) =>
+  and(eq(profilePhotos.userId, userId), eq(profilePhotos.id, photoId));
 
 export function buildProfilePhotoInsertQuery(
-  database: ProfilePhotoInsertDatabase,
+  database: Database,
   userId: string,
   photo: NewProfilePhotoRecord,
 ) {
@@ -60,7 +49,7 @@ export function buildProfilePhotoInsertQuery(
     .returning(profilePhotoSelection);
 }
 
-export function buildProfilePhotoListQuery(database: ProfilePhotoReadDatabase, userId: string) {
+export function buildProfilePhotoListQuery(database: Database, userId: string) {
   return database
     .select(profilePhotoSelection)
     .from(profilePhotos)
@@ -68,31 +57,15 @@ export function buildProfilePhotoListQuery(database: ProfilePhotoReadDatabase, u
     .orderBy(profilePhotos.position);
 }
 
-export function buildProfilePhotoFindQuery(
-  database: ProfilePhotoReadDatabase,
-  userId: string,
-  photoId: string,
-) {
-  return database
-    .select(profilePhotoSelection)
-    .from(profilePhotos)
-    .where(and(eq(profilePhotos.userId, userId), eq(profilePhotos.id, photoId)))
-    .limit(1);
-}
-
-export function buildProfilePhotoDeleteQuery(
-  database: ProfilePhotoDeleteDatabase,
-  userId: string,
-  photoId: string,
-) {
+export function buildProfilePhotoDeleteQuery(database: Database, userId: string, photoId: string) {
   return database
     .delete(profilePhotos)
-    .where(and(eq(profilePhotos.userId, userId), eq(profilePhotos.id, photoId)))
+    .where(ownedPhoto(userId, photoId))
     .returning(profilePhotoSelection);
 }
 
 export function buildProfilePhotoCompactQuery(
-  database: ProfilePhotoUpdateDatabase,
+  database: Database,
   userId: string,
   deletedPosition: number,
 ) {
@@ -103,7 +76,7 @@ export function buildProfilePhotoCompactQuery(
 }
 
 export function buildProfilePhotoOrderUpdateQuery(
-  database: ProfilePhotoUpdateDatabase,
+  database: Database,
   userId: string,
   photoIds: string[],
 ) {
@@ -122,10 +95,7 @@ export function buildProfilePhotoOrderUpdateQuery(
 }
 
 /** Every place a Cloudinary profile asset can still be shown: a profile, or a pull request snapshot. */
-export function buildReferencedPhotoAssetQueries(
-  database: ProfilePhotoReadDatabase,
-  publicIds: string[],
-) {
+export function buildReferencedPhotoAssetQueries(database: Database, publicIds: string[]) {
   return [
     database
       .select({ publicId: profilePhotos.providerPublicId })
@@ -138,10 +108,13 @@ export function buildReferencedPhotoAssetQueries(
   ] as const;
 }
 
-export function createProfilePhotoRepository(database: ProDateDatabase) {
+/** Lets one transaction pass through duplicate positions while it renumbers photos. */
+const deferPositionCheck = sql`set constraints profile_photos_user_position_unique deferred`;
+
+export function createProfilePhotoRepository(database: Database) {
   return {
-    async complete(userId: string, photoIds: string[]) {
-      return database.transaction(async (transaction) => {
+    complete: (userId: string, photoIds: string[]) =>
+      database.transaction(async (transaction) => {
         const ownedPhotos = await transaction
           .select({ id: profilePhotos.id })
           .from(profilePhotos)
@@ -151,34 +124,29 @@ export function createProfilePhotoRepository(database: ProDateDatabase) {
           throw new Error('Every profile photo must belong to the current user.');
         }
 
-        await transaction.execute(
-          sql`set constraints profile_photos_user_position_unique deferred`,
-        );
+        await transaction.execute(deferPositionCheck);
         await buildProfilePhotoOrderUpdateQuery(transaction, userId, photoIds);
-        const [progress] = await buildOnboardingProgressQuery(transaction, userId, 'PROMPTS');
-
-        if (progress === undefined) {
-          throw new Error('The onboarding checkpoint could not be persisted.');
-        }
-
-        const photos = await buildProfilePhotoListQuery(transaction, userId);
-
-        return { onboardingStep: progress.onboardingStep satisfies OnboardingStep, photos };
-      });
-    },
+        const { onboardingStep } = requireProgress(
+          await buildOnboardingProgressQuery(transaction, userId, 'PROMPTS'),
+        );
+        return { onboardingStep, photos: await buildProfilePhotoListQuery(transaction, userId) };
+      }),
 
     async list(userId: string): Promise<ProfilePhotoRecord[]> {
       return buildProfilePhotoListQuery(database, userId);
     },
 
     async find(userId: string, photoId: string): Promise<ProfilePhotoRecord | null> {
-      const [photo] = await buildProfilePhotoFindQuery(database, userId, photoId);
-
+      const [photo] = await database
+        .select(profilePhotoSelection)
+        .from(profilePhotos)
+        .where(ownedPhoto(userId, photoId))
+        .limit(1);
       return photo ?? null;
     },
 
-    async remove(userId: string, photoId: string) {
-      return database.transaction(async (transaction) => {
+    remove: (userId: string, photoId: string) =>
+      database.transaction(async (transaction) => {
         // Lock this member's photos so concurrent removals cannot both pass the minimum check.
         const owned = await transaction
           .select({ id: profilePhotos.id })
@@ -199,25 +167,21 @@ export function createProfilePhotoRepository(database: ProDateDatabase) {
 
         if (removed === undefined) return null;
 
-        await transaction.execute(
-          sql`set constraints profile_photos_user_position_unique deferred`,
-        );
+        await transaction.execute(deferPositionCheck);
         await buildProfilePhotoCompactQuery(transaction, userId, removed.position);
 
         // Pull requests snapshot the liked photo; its image must outlive the profile row.
-        const reference = await transaction.execute<
-          { referenced: boolean } & Record<string, unknown>
-        >(
+        const [reference] = await queryRows<{ referenced: boolean }>(
+          transaction,
           sql`select exists (select 1 from pull_requests where photo_public_id = ${removed.providerPublicId}) as referenced`,
         );
 
         return {
           photo: removed,
           photos: await buildProfilePhotoListQuery(transaction, userId),
-          assetReferenced: reference.rows[0]?.referenced === true,
+          assetReferenced: reference?.referenced === true,
         };
-      });
-    },
+      }),
 
     /** The subset of `publicIds` that a profile or pull request still references. */
     async referencedAssets(publicIds: string[]): Promise<Set<string>> {
@@ -228,18 +192,15 @@ export function createProfilePhotoRepository(database: ProDateDatabase) {
       return new Set(
         [...photoRows, ...pullRequestRows]
           .map((row) => row.publicId)
-          .filter((publicId): publicId is string => publicId !== null),
+          .filter((publicId) => publicId !== null),
       );
     },
 
     async save(userId: string, photo: NewProfilePhotoRecord): Promise<ProfilePhotoRecord> {
-      const [savedPhoto] = await buildProfilePhotoInsertQuery(database, userId, photo);
-
-      if (savedPhoto === undefined) {
-        throw new Error('The profile photo could not be persisted.');
-      }
-
-      return savedPhoto;
+      return requireRow(
+        await buildProfilePhotoInsertQuery(database, userId, photo),
+        'The profile photo could not be persisted.',
+      );
     },
   };
 }

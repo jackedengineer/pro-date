@@ -1,8 +1,7 @@
 import type { ChatNotificationPayload } from '@pro-date/contracts';
 import { sql } from 'drizzle-orm';
-import type { ProDateDatabase } from './client.js';
+import { queryRows, requireRow, type Database } from './client.js';
 
-type Transaction = Parameters<Parameters<ProDateDatabase['transaction']>[0]>[0];
 export interface NotificationClaim extends Record<string, unknown> {
   id: string;
   claimId: string;
@@ -79,36 +78,33 @@ export function buildNotificationEligibility(jobId: string, claimId: string, pro
       or (b.user_id = m.second_user_id and b.blocked_user_id = m.first_user_id))`;
 }
 
-export function createNotificationJobRepository(
-  database: ProDateDatabase | Transaction,
-  projectId: string,
-) {
+export function createNotificationJobRepository(database: Database, projectId: string) {
   return {
-    async claim() {
-      // Four concurrent sends stay well inside the 60-second lease and Expo's project rate budget.
-      // https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE
-      return (
-        await database.execute<NotificationClaim>(sql`with due as (
+    // Four concurrent sends stay well inside the 60-second lease and Expo's project rate budget.
+    // https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE
+    claim: () =>
+      queryRows<NotificationClaim>(
+        database,
+        sql`with due as (
         select id from message_notification_jobs where expires_at > clock_timestamp() and attempt_count < 8
         and ((status = 'PENDING' and next_attempt_at <= clock_timestamp()) or (status = 'LEASED' and leased_until <= clock_timestamp()))
         order by next_attempt_at, id limit 4 for update skip locked
       ) update message_notification_jobs j set status = 'LEASED', claim_id = gen_random_uuid(),
         leased_until = clock_timestamp() + interval '60 seconds' from due where j.id = due.id
-        returning j.id, j.claim_id as "claimId"`)
-      ).rows;
-    },
+        returning j.id, j.claim_id as "claimId"`,
+      ),
     async prepare(claim: NotificationClaim): Promise<NotificationAttempt | null> {
       return database.transaction(async (tx) => {
-        const owned = (
-          await tx.execute(sql`select id from message_notification_jobs where id = ${claim.id}::uuid
-          and claim_id = ${claim.claimId}::uuid and status = 'LEASED' and leased_until > clock_timestamp() for update`)
-        ).rows;
+        const owned = await queryRows(
+          tx,
+          sql`select id from message_notification_jobs where id = ${claim.id}::uuid
+          and claim_id = ${claim.claimId}::uuid and status = 'LEASED' and leased_until > clock_timestamp() for update`,
+        );
         if (owned.length === 0) return null;
-        const [eligible] = (
-          await tx.execute<EligibleNotification>(
-            buildNotificationEligibility(claim.id, claim.claimId, projectId),
-          )
-        ).rows;
+        const [eligible] = await queryRows<EligibleNotification>(
+          tx,
+          buildNotificationEligibility(claim.id, claim.claimId, projectId),
+        );
         if (eligible === undefined || eligible.attemptNumber >= 8) {
           await tx.execute(sql`update message_notification_jobs set status = 'CANCELLED', terminal_at = clock_timestamp(), claim_id = null,
             leased_until = null where id = ${claim.id}::uuid and claim_id = ${claim.claimId}::uuid`);
@@ -119,34 +115,28 @@ export function createNotificationJobRepository(
         const attemptNumber = eligible.attemptNumber + 1;
         await tx.execute(sql`update message_notification_jobs set attempt_count = ${attemptNumber},
           leased_until = clock_timestamp() + interval '60 seconds' where id = ${claim.id}::uuid`);
-        const [attempt] = (
-          await tx.execute<
-            { id: string } & Record<string, unknown>
-          >(sql`insert into notification_attempts (job_id, attempt_number)
-          values (${claim.id}::uuid, ${attemptNumber}) returning id`)
-        ).rows;
-        if (attempt === undefined) throw new Error('Notification attempt was not persisted.');
+        const attempts = await queryRows<{ id: string }>(
+          tx,
+          sql`insert into notification_attempts (job_id, attempt_number)
+          values (${claim.id}::uuid, ${attemptNumber}) returning id`,
+        );
+        const { id: attemptId } = requireRow(attempts, 'Notification attempt was not persisted.');
+        const { conversationId, messageId, recipientId } = eligible;
         return {
           ...eligible,
           attemptNumber,
-          attemptId: attempt.id,
-          payload: {
-            version: 1,
-            type: 'CHAT_MESSAGE',
-            conversationId: eligible.conversationId,
-            messageId: eligible.messageId,
-            recipientId: eligible.recipientId,
-          },
+          attemptId,
+          payload: { version: 1, type: 'CHAT_MESSAGE', conversationId, messageId, recipientId },
         };
       });
     },
     async authorize(attempt: NotificationAttempt) {
-      return (
-        (
-          await database.execute(sql`${buildNotificationEligibility(attempt.jobId, attempt.claimId, projectId)}
-        and j.attempt_count = ${attempt.attemptNumber} and j.device_generation = ${attempt.deviceGeneration}`)
-        ).rows.length > 0
+      const eligible = await queryRows(
+        database,
+        sql`${buildNotificationEligibility(attempt.jobId, attempt.claimId, projectId)}
+        and j.attempt_count = ${attempt.attemptNumber} and j.device_generation = ${attempt.deviceGeneration}`,
       );
+      return eligible.length > 0;
     },
     async finish(attempt: NotificationAttempt, result: NotificationCompletion) {
       await database.transaction(async (tx) => {
