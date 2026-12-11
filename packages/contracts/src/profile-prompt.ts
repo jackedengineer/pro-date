@@ -171,26 +171,20 @@ export const profilePromptAnswerSchema = z.object({
   id: z.uuid(),
 });
 
+const areDistinct = (values: unknown[]) => new Set(values).size === values.length;
+
 export const completeProfilePromptsRequestSchema = z
   .strictObject({
     prompts: z.array(profilePromptAnswerInputSchema).length(PROFILE_PROMPT_COUNT),
   })
-  .refine(
-    (value) =>
-      new Set(value.prompts.map((prompt) => prompt.promptId)).size === value.prompts.length,
-    {
-      message: 'Choose three different prompts.',
-      path: ['prompts'],
-    },
-  )
-  .refine(
-    (value) =>
-      new Set(value.prompts.map((prompt) => prompt.position)).size === value.prompts.length,
-    {
-      message: 'Choose each prompt position once.',
-      path: ['prompts'],
-    },
-  );
+  .refine(({ prompts }) => areDistinct(prompts.map((prompt) => prompt.promptId)), {
+    message: 'Choose three different prompts.',
+    path: ['prompts'],
+  })
+  .refine(({ prompts }) => areDistinct(prompts.map((prompt) => prompt.position)), {
+    message: 'Choose each prompt position once.',
+    path: ['prompts'],
+  });
 
 export const profilePromptListResponseSchema = z.object({
   data: z.array(profilePromptAnswerSchema).max(PROFILE_PROMPT_COUNT),
@@ -198,7 +192,6 @@ export const profilePromptListResponseSchema = z.object({
   requestId: z.uuid(),
 });
 
-export type CompleteProfilePromptsRequest = z.infer<typeof completeProfilePromptsRequestSchema>;
 export type ProfilePromptAnswer = z.infer<typeof profilePromptAnswerSchema>;
 export type ProfilePromptAnswerInput = z.infer<typeof profilePromptAnswerInputSchema>;
 export type ProfilePromptListResponse = z.infer<typeof profilePromptListResponseSchema>;

@@ -1,14 +1,14 @@
 import { apiErrorResponseSchema, messageResponseSchema } from '@pro-date/contracts';
 import { DiscoveryError } from '@pro-date/database';
-import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-import { createApiApp } from '../src/app.js';
 import type { MessagingService } from '../src/messaging/messaging-service.js';
+import { createTestApp } from './app-support.js';
 
 const viewerId = '10000000-0000-4000-8000-000000000001';
 const id = '10000000-0000-4000-8000-000000000002';
-const requestId = '10000000-0000-4000-8000-000000000003';
+const messagesPath = `/v1/conversations/${id}/messages`;
+const reactionPath = `${messagesPath}/${id}/reaction`;
 const message = {
   id,
   conversationId: id,
@@ -40,9 +40,7 @@ function setup(subject: string | null = 'clerk-test') {
     send: vi.fn().mockResolvedValue(message),
     unmatch: vi.fn(),
   };
-  const app = createApiApp({
-    logger: pino({ level: 'silent' }),
-    requestId: () => requestId,
+  const app = createTestApp({
     resolveClerkSubject: () => subject,
     findCurrentUser: vi.fn().mockResolvedValue({
       id: viewerId,
@@ -56,31 +54,19 @@ function setup(subject: string | null = 'clerk-test') {
 describe('private messaging routes', () => {
   it('rejects forged reaction ownership, custom emoji and unbounded change cursors', async () => {
     const { app, service } = setup();
-    await request(app)
-      .put(`/v1/conversations/${id}/messages/${id}/reaction`)
-      .send({ reaction: 'HEART', expectedRevision: 0, userId: id })
-      .expect(422);
-    await request(app)
-      .put(`/v1/conversations/${id}/messages/${id}/reaction`)
-      .send({ reaction: 'CUSTOM', expectedRevision: 0 })
-      .expect(422);
-    await request(app)
-      .put(`/v1/conversations/${id}/messages/${id}/reaction`)
-      .send({ reaction: 'HEART', expectedRevision: 0 })
-      .expect(200);
-    expect(service.setReaction).toHaveBeenCalledExactlyOnceWith(viewerId, id, id, {
-      reaction: 'HEART',
-      expectedRevision: 0,
-    });
-    await request(app)
-      .get(`/v1/conversations/${id}/interaction-changes?afterRevision=0&limit=500`)
-      .expect(422);
-    await request(app)
-      .get(`/v1/conversations/${id}/interaction-changes?afterRevision=0`)
-      .expect(200);
-    const anonymous = setup(null);
-    await request(anonymous.app)
-      .put(`/v1/conversations/${id}/messages/${id}/reaction`)
+    const heart = { reaction: 'HEART', expectedRevision: 0 };
+    for (const forged of [
+      { ...heart, userId: id },
+      { ...heart, reaction: 'CUSTOM' },
+    ])
+      await request(app).put(reactionPath).send(forged).expect(422);
+    await request(app).put(reactionPath).send(heart).expect(200);
+    expect(service.setReaction).toHaveBeenCalledExactlyOnceWith(viewerId, id, id, heart);
+    const changesPath = `/v1/conversations/${id}/interaction-changes?afterRevision=0`;
+    await request(app).get(`${changesPath}&limit=500`).expect(422);
+    await request(app).get(changesPath).expect(200);
+    await request(setup(null).app)
+      .put(reactionPath)
       .send({ reaction: null, expectedRevision: 1 })
       .expect(401);
   });
@@ -99,21 +85,18 @@ describe('private messaging routes', () => {
   it('requires Clerk authentication for history, send, and inbox', async () => {
     const { app, service } = setup(null);
     await request(app).get('/v1/conversations').expect(401);
-    await request(app).get(`/v1/conversations/${id}/messages`).expect(401);
-    await request(app)
-      .post(`/v1/conversations/${id}/messages`)
-      .send({ clientId: id, body: 'Hello' })
-      .expect(401);
+    await request(app).get(messagesPath).expect(401);
+    await request(app).post(messagesPath).send({ clientId: id, body: 'Hello' }).expect(401);
     expect(service.send).not.toHaveBeenCalled();
   });
   it('takes sender only from verified identity and rejects forged fields', async () => {
     const { app, service } = setup();
     await request(app)
-      .post(`/v1/conversations/${id}/messages`)
+      .post(messagesPath)
       .send({ clientId: id, body: 'Hello', senderId: id })
       .expect(422);
     const response = await request(app)
-      .post(`/v1/conversations/${id}/messages`)
+      .post(messagesPath)
       .send({ clientId: id, body: ' Hello there. ' })
       .expect(200);
     expect(messageResponseSchema.parse(response.body).data).toEqual(message);
@@ -122,7 +105,7 @@ describe('private messaging routes', () => {
   it('rejects invalid IDs and invalid pagination before repository access', async () => {
     const { app, service } = setup();
     await request(app).get('/v1/conversations/not-a-uuid/messages').expect(422);
-    await request(app).get(`/v1/conversations/${id}/messages?limit=500`).expect(422);
+    await request(app).get(`${messagesPath}?limit=500`).expect(422);
     expect(service.history).not.toHaveBeenCalled();
   });
   it('returns a safe unavailable error for non-members, blocks, or unmatch', async () => {
@@ -130,7 +113,7 @@ describe('private messaging routes', () => {
     vi.mocked(service.history).mockRejectedValue(
       new DiscoveryError('NOT_FOUND', 404, 'This conversation is no longer available.'),
     );
-    const response = await request(app).get(`/v1/conversations/${id}/messages`).expect(404);
+    const response = await request(app).get(messagesPath).expect(404);
     expect(apiErrorResponseSchema.parse(response.body).error.code).toBe('NOT_FOUND');
   });
   it('unmatches only as the authenticated member', async () => {

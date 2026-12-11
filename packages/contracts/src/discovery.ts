@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { displayNameSchema, relationshipIntentSchema } from './profile';
 import { profilePhotoSchema } from './profile-photo';
 import { profilePromptAnswerSchema, profilePromptIdSchema } from './profile-prompt';
+import { dataResponse, pageResponse } from './response';
 
 // Coarse, fixed steps: a fine-grained radius is a precision probe, not a user need.
 export const DISCOVERY_RADIUS_OPTIONS_KM = [25, 50, 100, 200] as const;
@@ -91,29 +92,11 @@ export const matchSchema = z.object({
   createdAt: z.iso.datetime({ offset: true }),
 });
 
-export const discoveryResponseSchema = z.object({
-  data: z.array(discoveryProfileSchema).max(20),
-  nextCursor: z.string().nullable(),
-  requestId: z.uuid(),
-});
-export const inboxResponseSchema = z.object({
-  data: z.array(incomingPullRequestSchema).max(20),
-  nextCursor: z.string().nullable(),
-  requestId: z.uuid(),
-});
-export const matchesResponseSchema = z.object({
-  data: z.array(matchSchema).max(20),
-  nextCursor: z.string().nullable(),
-  requestId: z.uuid(),
-});
-export const pullRequestReceiptResponseSchema = z.object({
-  data: pullRequestReceiptSchema,
-  requestId: z.uuid(),
-});
-export const actionResponseSchema = z.object({
-  data: z.object({ saved: z.literal(true) }),
-  requestId: z.uuid(),
-});
+export const discoveryResponseSchema = pageResponse(discoveryProfileSchema);
+export const inboxResponseSchema = pageResponse(incomingPullRequestSchema);
+export const matchesResponseSchema = pageResponse(matchSchema);
+export const pullRequestReceiptResponseSchema = dataResponse(pullRequestReceiptSchema);
+export const actionResponseSchema = dataResponse(z.object({ saved: z.literal(true) }));
 
 export type DiscoveryQuery = z.infer<typeof discoveryQuerySchema>;
 export type InboxQuery = z.infer<typeof inboxQuerySchema>;

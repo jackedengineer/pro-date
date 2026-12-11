@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { dataResponse } from './response';
+
 export const onboardingStatusSchema = z.enum(['NOT_STARTED', 'IN_PROGRESS', 'COMPLETE']);
 export const onboardingStepSchema = z.enum([
   'NAME',
@@ -14,14 +16,13 @@ export const onboardingStepSchema = z.enum([
   'COMPLETE',
 ]);
 
-export const currentUserResponseSchema = z.object({
-  data: z.object({
+export const currentUserResponseSchema = dataResponse(
+  z.object({
     id: z.uuid(),
     onboardingStep: onboardingStepSchema,
     onboardingStatus: onboardingStatusSchema,
   }),
-  requestId: z.uuid(),
-});
+);
 
 export type CurrentUserResponse = z.infer<typeof currentUserResponseSchema>;
 export type OnboardingStep = z.infer<typeof onboardingStepSchema>;

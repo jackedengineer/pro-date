@@ -90,13 +90,12 @@ describe('orphaned upload sweeper', () => {
   it('runs after a delay, repeats, never overlaps, and stops cleanly', async () => {
     vi.useFakeTimers();
     let finish: () => void = () => {};
+    const result = { scanned: 0, deleted: 0, failed: 0, complete: true };
     const sweep = vi.fn(
       () =>
-        new Promise<{ scanned: number; deleted: number; failed: number; complete: boolean }>(
-          (resolve) => {
-            finish = () => resolve({ scanned: 0, deleted: 0, failed: 0, complete: true });
-          },
-        ),
+        new Promise<typeof result>((resolve) => {
+          finish = () => resolve(result);
+        }),
     );
     const sweeper = startOrphanUploadSweeper({
       sweep,

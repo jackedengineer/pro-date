@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { onboardingStepSchema } from './current-user';
+import { dataResponse } from './response';
 
 export const PROFILE_PHOTO_MIN_COUNT = 4;
 export const PROFILE_PHOTO_MAX_COUNT = 6;
@@ -26,8 +27,8 @@ export const profilePhotoPositionSchema = z
   .min(0)
   .max(PROFILE_PHOTO_MAX_COUNT - 1);
 
-export const profilePhotoUploadIntentResponseSchema = z.object({
-  data: z.object({
+export const profilePhotoUploadIntentResponseSchema = dataResponse(
+  z.object({
     apiKey: z.string().trim().min(1).max(255),
     cloudName: z.string().trim().min(1).max(255),
     maxBytes: z.literal(PROFILE_PHOTO_MAX_BYTES),
@@ -36,8 +37,7 @@ export const profilePhotoUploadIntentResponseSchema = z.object({
     timestamp: z.number().int().positive(),
     uploadUrl: z.url().startsWith('https://api.cloudinary.com/'),
   }),
-  requestId: z.uuid(),
-});
+);
 
 export const createProfilePhotoRequestSchema = z.strictObject({
   position: profilePhotoPositionSchema,
@@ -70,7 +70,6 @@ export const completeProfilePhotosRequestSchema = z.strictObject({
     }),
 });
 
-export type CompleteProfilePhotosRequest = z.infer<typeof completeProfilePhotosRequestSchema>;
 export type CreateProfilePhotoRequest = z.infer<typeof createProfilePhotoRequestSchema>;
 export type ProfilePhoto = z.infer<typeof profilePhotoSchema>;
 export type ProfilePhotoListResponse = z.infer<typeof profilePhotoListResponseSchema>;

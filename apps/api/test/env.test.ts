@@ -2,30 +2,25 @@ import { describe, expect, it } from 'vitest';
 
 import { readApiEnvironment, readApiServiceEnvironment } from '../src/env.js';
 
+const service = {
+  CLERK_PUBLISHABLE_KEY: 'pk_test_example',
+  CLERK_SECRET_KEY: 'sk_test_example',
+  DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
+};
+const projectId = '10000000-0000-4000-8000-000000000001';
+
 describe('readApiEnvironment', () => {
   it('fails closed instead of sending anonymously or before storage/project setup', () => {
-    const input = {
-      CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-      CLERK_SECRET_KEY: 'sk_test_example',
-      DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
+    expect(() => readApiServiceEnvironment({ ...service, PUSH_ENABLED: 'true' })).toThrow();
+    const push = {
+      ...service,
+      PUSH_ENABLED: 'true',
+      NOTIFICATIONS_ENABLED: 'true',
+      EXPO_PROJECT_ID: projectId,
     };
-    expect(() => readApiServiceEnvironment({ ...input, PUSH_ENABLED: 'true' })).toThrow();
-    expect(() =>
-      readApiServiceEnvironment({
-        ...input,
-        PUSH_ENABLED: 'true',
-        NOTIFICATIONS_ENABLED: 'true',
-        EXPO_PROJECT_ID: '10000000-0000-4000-8000-000000000001',
-      }),
-    ).toThrow();
+    expect(() => readApiServiceEnvironment(push)).toThrow();
     expect(
-      readApiServiceEnvironment({
-        ...input,
-        PUSH_ENABLED: 'true',
-        NOTIFICATIONS_ENABLED: 'true',
-        EXPO_PROJECT_ID: '10000000-0000-4000-8000-000000000001',
-        EXPO_PUSH_ACCESS_TOKEN: 'private-test-token',
-      }),
+      readApiServiceEnvironment({ ...push, EXPO_PUSH_ACCESS_TOKEN: 'private-test-token' }),
     ).toMatchObject({ pushEnabled: true });
   });
   it('provides safe local defaults', () => {
@@ -38,14 +33,8 @@ describe('readApiEnvironment', () => {
   });
 
   it('parses a valid deployment environment', () => {
-    expect(
-      readApiEnvironment({
-        HOST: '127.0.0.1',
-        LOG_LEVEL: 'warn',
-        NODE_ENV: 'production',
-        PORT: '8080',
-      }),
-    ).toEqual({
+    const input = { HOST: '127.0.0.1', LOG_LEVEL: 'warn', NODE_ENV: 'production', PORT: '8080' };
+    expect(readApiEnvironment(input)).toEqual({
       host: '127.0.0.1',
       logLevel: 'warn',
       nodeEnv: 'production',
@@ -66,9 +55,8 @@ describe('readApiEnvironment', () => {
   it('parses the private service configuration required at startup', () => {
     expect(
       readApiServiceEnvironment({
-        CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-        CLERK_SECRET_KEY: 'sk_test_example',
-        DATABASE_URL: 'postgresql://user:password@example.test/pro_date?sslmode=require',
+        ...service,
+        DATABASE_URL: `${service.DATABASE_URL}?sslmode=require`,
         LOG_LEVEL: 'warn',
         NODE_ENV: 'production',
         PORT: '8080',
@@ -96,12 +84,10 @@ describe('readApiEnvironment', () => {
   it('parses a complete private Cloudinary configuration', () => {
     expect(
       readApiServiceEnvironment({
-        CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-        CLERK_SECRET_KEY: 'sk_test_example',
+        ...service,
         CLOUDINARY_API_KEY: '123456789012345',
         CLOUDINARY_API_SECRET: 'private-cloudinary-secret',
         CLOUDINARY_CLOUD_NAME: 'pro-date-dev',
-        DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
       }).cloudinary,
     ).toEqual({
       apiKey: '123456789012345',
@@ -111,52 +97,37 @@ describe('readApiEnvironment', () => {
   });
 
   it('enables preference storage only with an explicit flag, never a truthy string', () => {
-    const input = {
-      CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-      CLERK_SECRET_KEY: 'sk_test_example',
-      DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
-    };
     expect(
-      readApiServiceEnvironment({ ...input, NOTIFICATIONS_ENABLED: 'true' }).notificationsEnabled,
+      readApiServiceEnvironment({ ...service, NOTIFICATIONS_ENABLED: 'true' }).notificationsEnabled,
     ).toBe(true);
-    expect(() => readApiServiceEnvironment({ ...input, NOTIFICATIONS_ENABLED: '1' })).toThrow();
+    expect(() => readApiServiceEnvironment({ ...service, NOTIFICATIONS_ENABLED: '1' })).toThrow();
     expect(() =>
-      readApiServiceEnvironment({ ...input, EXPO_PROJECT_ID: 'not-a-project' }),
+      readApiServiceEnvironment({ ...service, EXPO_PROJECT_ID: 'not-a-project' }),
     ).toThrow();
-    expect(readApiServiceEnvironment({ ...input, EXPO_PROJECT_ID: '' }).expoProjectId).toBeNull();
+    expect(readApiServiceEnvironment({ ...service, EXPO_PROJECT_ID: '' }).expoProjectId).toBeNull();
     expect(
       readApiServiceEnvironment({
-        ...input,
-        EXPO_PROJECT_ID: '10000000-0000-4000-8000-000000000001',
+        ...service,
+        EXPO_PROJECT_ID: projectId,
       }).expoProjectId,
-    ).toBe('10000000-0000-4000-8000-000000000001');
+    ).toBe(projectId);
   });
 
   it('keeps media disabled when the optional Cloudinary secret is missing', () => {
     expect(
       readApiServiceEnvironment({
-        CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-        CLERK_SECRET_KEY: 'sk_test_example',
+        ...service,
         CLOUDINARY_API_KEY: '123456789012345',
         CLOUDINARY_CLOUD_NAME: 'pro-date-dev',
-        DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
       }).cloudinary,
     ).toBeNull();
   });
 
+  const { CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY, DATABASE_URL } = service;
   it.each([
-    {
-      CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-      CLERK_SECRET_KEY: 'sk_test_example',
-    },
-    {
-      CLERK_PUBLISHABLE_KEY: 'pk_test_example',
-      DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
-    },
-    {
-      CLERK_SECRET_KEY: 'sk_test_example',
-      DATABASE_URL: 'postgresql://user:password@example.test/pro_date',
-    },
+    { CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY },
+    { CLERK_PUBLISHABLE_KEY, DATABASE_URL },
+    { CLERK_SECRET_KEY, DATABASE_URL },
   ])('rejects missing private service configuration: %o', (environment) => {
     expect(() => readApiServiceEnvironment(environment)).toThrow();
   });

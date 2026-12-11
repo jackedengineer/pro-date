@@ -16,8 +16,9 @@ const row: PublicProfileRecord = {
   relationshipIntent: 'LONG_TERM',
   cursorAt: '2026-01-01T00:00:00.123456Z',
 };
-function repository(): DiscoveryRepository {
-  return {
+const query = { limit: 1, radiusKm: 50, minAge: 18, maxAge: 99 };
+function setup(clock?: () => Date) {
+  const repository: DiscoveryRepository = {
     browse: vi.fn().mockResolvedValue([row, { ...row, userId: viewerId }]),
     media: vi.fn().mockResolvedValue({
       photos: Array.from({ length: 4 }, (_, position) => ({
@@ -45,37 +46,24 @@ function repository(): DiscoveryRepository {
     block: vi.fn(),
     report: vi.fn(),
   };
+  const service = createDiscoveryService(
+    repository,
+    () => 'https://res.cloudinary.com/demo/image/upload/fixture.jpg',
+    clock,
+  );
+  return { repository, service };
 }
 describe('discovery service', () => {
   it('omits a profile that becomes incomplete during media retrieval while keeping the page cursor', async () => {
-    const repo = repository();
-    vi.mocked(repo.media).mockResolvedValue({ photos: [], prompts: [] });
-    const service = createDiscoveryService(
-      repo,
-      () => 'https://res.cloudinary.com/demo/image/upload/fixture.jpg',
-    );
-    const result = await service.browse(viewerId, {
-      limit: 1,
-      radiusKm: 50,
-      minAge: 18,
-      maxAge: 99,
-    });
+    const { repository, service } = setup();
+    vi.mocked(repository.media).mockResolvedValue({ photos: [], prompts: [] });
+    const result = await service.browse(viewerId, query);
     expect(result.data).toEqual([]);
     expect(result.nextCursor).not.toBeNull();
   });
   it('assembles only public fields and emits an opaque cursor for the last displayed candidate', async () => {
-    const repo = repository();
-    const service = createDiscoveryService(
-      repo,
-      () => 'https://res.cloudinary.com/demo/image/upload/fixture.jpg',
-      () => new Date('2026-10-08T00:00:00.000Z'),
-    );
-    const result = await service.browse(viewerId, {
-      limit: 1,
-      radiusKm: 50,
-      minAge: 18,
-      maxAge: 99,
-    });
+    const { service } = setup(() => new Date('2026-10-08T00:00:00.000Z'));
+    const result = await service.browse(viewerId, query);
     expect(result.data).toHaveLength(1);
     expect(result.data[0]?.photos).toHaveLength(4);
     expect(result.data[0]).not.toHaveProperty('cursorAt');
@@ -87,27 +75,12 @@ describe('discovery service', () => {
     });
   });
   it('rejects a cursor reused by a different viewer before reading profiles', async () => {
-    const repo = repository();
-    const service = createDiscoveryService(
-      repo,
-      () => 'https://res.cloudinary.com/demo/image/upload/fixture.jpg',
-    );
-    const result = await service.browse(viewerId, {
-      limit: 1,
-      radiusKm: 50,
-      minAge: 18,
-      maxAge: 99,
-    });
-    vi.mocked(repo.browse).mockClear();
+    const { repository, service } = setup();
+    const result = await service.browse(viewerId, query);
+    vi.mocked(repository.browse).mockClear();
     await expect(
-      service.browse(otherId, {
-        cursor: result.nextCursor!,
-        limit: 1,
-        radiusKm: 50,
-        minAge: 18,
-        maxAge: 99,
-      }),
+      service.browse(otherId, { ...query, cursor: result.nextCursor! }),
     ).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
-    expect(repo.browse).not.toHaveBeenCalled();
+    expect(repository.browse).not.toHaveBeenCalled();
   });
 });

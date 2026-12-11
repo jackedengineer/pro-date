@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { dataResponse, pageResponse } from './response';
+
 export const messageBodySchema = z.string().trim().min(1).max(2000);
 /**
  * The API's explicit verdict that a conversation is gone for this member (unmatched, blocked or
@@ -47,10 +49,7 @@ export const messageContextQuerySchema = z.strictObject({
         .refine((ids) => new Set(ids).size === ids.length),
     ),
 });
-export const chatCapabilitiesResponseSchema = z.object({
-  data: chatCapabilitiesSchema,
-  requestId: z.uuid(),
-});
+export const chatCapabilitiesResponseSchema = dataResponse(chatCapabilitiesSchema);
 export const messageContextResponseSchema = z.object({
   data: z.array(messageContextSchema).max(50),
   revision: z.number().int().nonnegative(),
@@ -70,10 +69,7 @@ export const interactionChangesResponseSchema = z.object({
   latestRevision: z.number().int().nonnegative(),
   requestId: z.uuid(),
 });
-export const messageReactionResponseSchema = z.object({
-  data: messageContextSchema,
-  requestId: z.uuid(),
-});
+export const messageReactionResponseSchema = dataResponse(messageContextSchema);
 export const conversationInteractionsChangedSchema = z.object({
   conversationId: z.uuid(),
   revision: z.number().int().positive(),
@@ -119,16 +115,9 @@ export const conversationSchema = z.object({
   activityAt: z.iso.datetime({ offset: true }),
   lastMessage: messageSchema.nullable(),
 });
-export const conversationsResponseSchema = z.object({
-  data: z.array(conversationSchema).max(20),
-  nextCursor: z.string().nullable(),
-  requestId: z.uuid(),
-});
-export const conversationResponseSchema = z.object({
-  data: conversationSchema,
-  requestId: z.uuid(),
-});
-export const messageResponseSchema = z.object({ data: messageSchema, requestId: z.uuid() });
+export const conversationsResponseSchema = pageResponse(conversationSchema);
+export const conversationResponseSchema = dataResponse(conversationSchema);
+export const messageResponseSchema = dataResponse(messageSchema);
 export const messageHistoryResponseSchema = z.object({
   data: z.array(messageSchema).max(50),
   olderCursor: z.string().nullable(),
@@ -167,5 +156,4 @@ export type Message = z.infer<typeof messageSchema>;
 export type MessageHistoryQuery = z.infer<typeof messageHistoryQuerySchema>;
 export type MessageHistory = Omit<z.infer<typeof messageHistoryResponseSchema>, 'requestId'>;
 export type Conversation = z.infer<typeof conversationSchema>;
-export type ConversationMember = z.infer<typeof conversationMemberSchema>;
 export type ConversationChanged = z.infer<typeof conversationChangedSchema>;

@@ -21,6 +21,7 @@ const apiServiceEnvironmentSchema = apiEnvironmentSchema.extend({
   CHAT_REACTIONS_ENABLED: z.enum(['true', 'false']).default('false'),
   NOTIFICATIONS_ENABLED: z.enum(['true', 'false']).default('false'),
   PUSH_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** Periodically delete Cloudinary uploads that no profile or pull request references. */
   MEDIA_RECONCILE_ENABLED: z.enum(['true', 'false']).default('false'),
   EXPO_PUSH_ACCESS_TOKEN: z.preprocess(
     (value) => (value === '' ? undefined : value),
@@ -46,38 +47,7 @@ const apiServiceEnvironmentSchema = apiEnvironmentSchema.extend({
     ),
 });
 
-export interface CloudinaryEnvironment {
-  apiKey: string;
-  apiSecret: string;
-  cloudName: string;
-}
-
-export interface ApiEnvironment {
-  host: string;
-  logLevel: z.infer<typeof apiEnvironmentSchema>['LOG_LEVEL'];
-  nodeEnv: z.infer<typeof apiEnvironmentSchema>['NODE_ENV'];
-  port: number;
-}
-
-export interface ApiServiceEnvironment extends ApiEnvironment {
-  trustedClientIpHeader: string | null;
-  chatRepliesEnabled: boolean;
-  chatReactionsEnabled: boolean;
-  notificationsEnabled: boolean;
-  pushEnabled: boolean;
-  /** Periodically delete Cloudinary uploads that no profile or pull request references. */
-  mediaReconcileEnabled: boolean;
-  expoPushAccessToken: string | null;
-  expoProjectId: string | null;
-  clerkPublishableKey: string;
-  clerkSecretKey: string;
-  cloudinary: CloudinaryEnvironment | null;
-  databaseUrl: string;
-}
-
-export function readApiEnvironment(
-  input: Record<string, string | undefined> = process.env,
-): ApiEnvironment {
+export function readApiEnvironment(input: Record<string, string | undefined> = process.env) {
   const environment = apiEnvironmentSchema.parse(input);
 
   return {
@@ -88,9 +58,7 @@ export function readApiEnvironment(
   };
 }
 
-export function readApiServiceEnvironment(
-  input: Record<string, string | undefined> = process.env,
-): ApiServiceEnvironment {
+export function readApiServiceEnvironment(input: Record<string, string | undefined> = process.env) {
   const environment = apiServiceEnvironmentSchema.parse(input);
   validatePushEnvironment(environment);
   const cloudinary =

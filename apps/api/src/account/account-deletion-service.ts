@@ -1,10 +1,6 @@
-export interface AccountDeletionResult {
-  deleted: true;
-  /** False when the sign-in provider could not be reached after the member's data was deleted. */
-  signInRemoved: boolean;
-}
+import type { AccountDeletionResponse } from '@pro-date/contracts';
 
-export interface AccountDeletionDependencies {
+interface AccountDeletionDependencies {
   /** Deletes the member's rows and returns their internal id, or null if they had none. */
   deleteUserData: (clerkSubject: string) => Promise<string | null>;
   /** Deletes every image the member uploaded. Null when media is not configured. */
@@ -51,7 +47,7 @@ export function createAccountDeletionService({
   attempts = 3,
 }: AccountDeletionDependencies) {
   return {
-    async deleteAccount(clerkSubject: string): Promise<AccountDeletionResult> {
+    async deleteAccount(clerkSubject: string): Promise<AccountDeletionResponse['data']> {
       const userId = await deleteUserData(clerkSubject);
 
       if (userId !== null) {

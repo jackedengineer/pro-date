@@ -5,7 +5,6 @@ import {
   type MessageHistoryQuery,
   type SendMessage,
   type SetMessageReaction,
-  type InteractionChangesQuery,
 } from '@pro-date/contracts';
 import {
   DiscoveryError,
@@ -41,9 +40,12 @@ export function createMessagingService(
             : getPhotoUrl(row.photoPublicId, row.photoVersion),
       },
     });
+  const { interactionChanges, capabilities, contexts, unmatch } = repository;
   return {
-    interactionChanges: (viewerId: string, id: string, query: InteractionChangesQuery) =>
-      repository.interactionChanges(viewerId, id, query),
+    interactionChanges,
+    capabilities,
+    contexts,
+    unmatch,
     async setReaction(
       this: void,
       viewerId: string,
@@ -55,9 +57,6 @@ export function createMessagingService(
       onCommitted();
       return context;
     },
-    capabilities: (viewerId: string, id: string) => repository.capabilities(viewerId, id),
-    contexts: (viewerId: string, id: string, ids: string[]) =>
-      repository.contexts(viewerId, id, ids),
     async conversations(this: void, viewerId: string, query: InboxQuery) {
       const scope = `conversations:${viewerId}`;
       const position =
@@ -123,7 +122,6 @@ export function createMessagingService(
       onCommitted();
       return message;
     },
-    unmatch: (viewerId: string, id: string) => repository.unmatch(viewerId, id),
   };
 }
 export type MessagingService = ReturnType<typeof createMessagingService>;

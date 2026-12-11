@@ -8,14 +8,12 @@ import type { NewProfilePhotoRecord, ProfilePhotoRecord } from '@pro-date/databa
 
 import type { ConfirmedProfilePhoto } from './profile-photo-provider.js';
 
-type UploadIntent = ProfilePhotoUploadIntentResponse['data'];
-
 export interface ProfilePhotoProvider {
   confirmUpload: (
     userId: string,
     upload: CreateProfilePhotoRequest,
   ) => Promise<ConfirmedProfilePhoto>;
-  createUploadIntent: (userId: string) => UploadIntent;
+  createUploadIntent: (userId: string) => ProfilePhotoUploadIntentResponse['data'];
   deleteUpload: (userId: string, publicId: string) => Promise<void>;
   getDeliveryUrl: (publicId: string, version: number) => string;
 }
@@ -38,17 +36,6 @@ export interface ProfilePhotoRepository {
   save: (userId: string, photo: NewProfilePhotoRecord) => Promise<ProfilePhotoRecord>;
 }
 
-export interface ProfilePhotoService {
-  add: (userId: string, upload: CreateProfilePhotoRequest) => Promise<ProfilePhoto[]>;
-  complete: (
-    userId: string,
-    photoIds: string[],
-  ) => Promise<{ onboardingStep: OnboardingStep; photos: ProfilePhoto[] }>;
-  createUploadIntent: (userId: string) => UploadIntent;
-  list: (userId: string) => Promise<ProfilePhoto[]>;
-  remove: (userId: string, photoId: string) => Promise<ProfilePhoto[] | null>;
-}
-
 export class ProfilePhotoSlotConflictError extends Error {
   readonly code = 'PHOTO_SLOT_OCCUPIED';
 
@@ -68,21 +55,19 @@ function toProfilePhoto(photo: ProfilePhotoRecord, provider: ProfilePhotoProvide
   };
 }
 
-export interface ProfilePhotoServiceOptions {
-  /** Called when a removed photo's provider asset could not be deleted (it is then orphaned). */
-  onAssetCleanupFailure?: (error: unknown) => void;
-}
-
 export function createProfilePhotoService(
   provider: ProfilePhotoProvider,
   repository: ProfilePhotoRepository,
-  options: ProfilePhotoServiceOptions = {},
-): ProfilePhotoService {
+  options: {
+    /** Called when a removed photo's provider asset could not be deleted (it is then orphaned). */
+    onAssetCleanupFailure?: (error: unknown) => void;
+  } = {},
+) {
   const list = async (userId: string) =>
     (await repository.list(userId)).map((photo) => toProfilePhoto(photo, provider));
 
   return {
-    async add(userId, upload) {
+    async add(userId: string, upload: CreateProfilePhotoRequest) {
       const confirmed = await provider.confirmUpload(userId, upload);
       const existingPhotos = await repository.list(userId);
       if (
@@ -117,7 +102,7 @@ export function createProfilePhotoService(
       return list(userId);
     },
 
-    async complete(userId, photoIds) {
+    async complete(userId: string, photoIds: string[]) {
       const result = await repository.complete(userId, photoIds);
 
       return {
@@ -126,9 +111,9 @@ export function createProfilePhotoService(
       };
     },
 
-    createUploadIntent: (userId) => provider.createUploadIntent(userId),
+    createUploadIntent: (userId: string) => provider.createUploadIntent(userId),
     list,
-    async remove(userId, photoId) {
+    async remove(userId: string, photoId: string) {
       // The database row goes first: a provider failure can then only orphan an image, never
       // leave a saved photo pointing at a deleted one.
       const result = await repository.remove(userId, photoId);
@@ -148,3 +133,5 @@ export function createProfilePhotoService(
     },
   };
 }
+
+export type ProfilePhotoService = ReturnType<typeof createProfilePhotoService>;

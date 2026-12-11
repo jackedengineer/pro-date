@@ -4,8 +4,7 @@ import {
   type ProfileReviewResponse,
   profileReviewResponseSchema,
 } from '../src/profile-publication';
-
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
+import { prompts, requestId } from './fixtures';
 
 function buildReview(): ProfileReviewResponse {
   return {
@@ -34,26 +33,10 @@ function buildReview(): ProfileReviewResponse {
         pronouns: 'they/them',
         relationshipIntent: 'LONG_TERM',
       },
-      prompts: [
-        {
-          answer: 'I build tiny tools that make creative work feel lighter.',
-          id: '10000000-0000-4000-8000-000000000001',
-          position: 0,
-          promptId: 'weekend_build',
-        },
-        {
-          answer: 'Coffee, a long walk, and one wildly specific playlist.',
-          id: '10000000-0000-4000-8000-000000000002',
-          position: 1,
-          promptId: 'debug_bad_day',
-        },
-        {
-          answer: 'Curious questions, kind reviews, and excellent snack choices.',
-          id: '10000000-0000-4000-8000-000000000003',
-          position: 2,
-          promptId: 'merge_criteria',
-        },
-      ],
+      prompts: prompts.map((prompt, index) => ({
+        ...prompt,
+        id: `10000000-0000-4000-8000-00000000000${index + 1}`,
+      })),
       publishedAt: null,
     },
     requestId,
@@ -81,8 +64,10 @@ describe('profile review response', () => {
 
   it('accepts an immutable publication timestamp after publishing', () => {
     const review = buildReview();
-    review.data.profile.onboardingStatus = 'COMPLETE';
-    review.data.profile.onboardingStep = 'COMPLETE';
+    Object.assign(review.data.profile, {
+      onboardingStatus: 'COMPLETE',
+      onboardingStep: 'COMPLETE',
+    });
     review.data.publishedAt = '2026-10-07T08:45:30.000Z';
 
     expect(profileReviewResponseSchema.parse(review).data.publishedAt).toBe(

@@ -31,37 +31,22 @@ describe('private notification contracts', () => {
       { platform: 'web' },
       { operationId: 'bad' },
       { token: `ExpoPushToken[${'a'.repeat(256)}]` },
-    ]) {
+    ])
       expect(notificationDeviceRegisterSchema.safeParse({ ...input, ...extra }).success).toBe(
         false,
       );
-    }
-    expect(
-      notificationDeviceRevokeSchema.safeParse({
-        bindingSecret: input.bindingSecret,
-        expectedVersion: 1,
-        operationId: id,
-      }).success,
-    ).toBe(true);
-    expect(notificationDeviceRevokeSchema.safeParse({ ...input }).success).toBe(false);
+    const revoke = { bindingSecret: input.bindingSecret, expectedVersion: 1, operationId: id };
+    expect(notificationDeviceRevokeSchema.safeParse(revoke).success).toBe(true);
+    expect(notificationDeviceRevokeSchema.safeParse(input).success).toBe(false);
   });
   it('never returns a device token, binding proof or account selector', () => {
-    const response = {
-      data: { installationId: id, version: 1, isRegistered: true },
-      requestId: id,
-    };
+    const data = { installationId: id, version: 1, isRegistered: true };
+    const response = { data, requestId: id };
     expect(notificationDeviceResponseSchema.parse(response)).toEqual(response);
-    for (const privateField of [
-      { token: 'private' },
-      { bindingSecret: 'private' },
-      { ownerId: id },
-    ])
-      expect(
-        notificationDeviceResponseSchema.safeParse({
-          ...response,
-          data: { ...response.data, ...privateField },
-        }).success,
-      ).toBe(false);
+    for (const extra of [{ token: 'private' }, { bindingSecret: 'private' }, { ownerId: id }]) {
+      const leaked = { ...response, data: { ...data, ...extra } };
+      expect(notificationDeviceResponseSchema.safeParse(leaked).success).toBe(false);
+    }
   });
   it('accepts desired states, never caller-selected ownership or coerced booleans', () => {
     expect(notificationSettingsPatchSchema.parse({ isPaused: true })).toEqual({ isPaused: true });

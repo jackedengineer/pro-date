@@ -1,4 +1,4 @@
-import { profileReviewSchema, type ProfileReview } from '@pro-date/contracts';
+import { profileReviewSchema } from '@pro-date/contracts';
 import {
   findMissingProfileSections,
   ProfileIncompleteError,
@@ -8,24 +8,16 @@ import {
 import type { ProfilePhotoService } from '../media/profile-photo-service.js';
 import type { ProfilePromptService } from './profile-prompt-service.js';
 
-export interface ProfilePublicationRepository {
+interface ProfilePublicationRepository {
   find: (userId: string) => Promise<ProfilePublicationRecord | null>;
   publish: (userId: string) => Promise<ProfilePublicationRecord>;
 }
 
-export interface ProfilePublicationService {
-  get: (userId: string) => Promise<ProfileReview>;
-  publish: (userId: string) => Promise<ProfileReview>;
-}
-
-type ProfilePhotoReader = Pick<ProfilePhotoService, 'list'>;
-type ProfilePromptReader = Pick<ProfilePromptService, 'list'>;
-
 export function createProfilePublicationService(
   repository: ProfilePublicationRepository,
-  photoService: ProfilePhotoReader,
-  promptService: ProfilePromptReader,
-): ProfilePublicationService {
+  photoService: Pick<ProfilePhotoService, 'list'>,
+  promptService: Pick<ProfilePromptService, 'list'>,
+) {
   const assembleReview = async (userId: string, record: ProfilePublicationRecord) => {
     const [photos, prompts] = await Promise.all([
       photoService.list(userId),
@@ -46,18 +38,17 @@ export function createProfilePublicationService(
   };
 
   return {
-    async get(userId) {
+    async get(userId: string) {
       const record = await repository.find(userId);
 
-      if (record === null) {
-        throw new ProfileIncompleteError(['BASICS', 'PHOTOS', 'PROMPTS']);
-      }
-
+      if (record === null) throw new ProfileIncompleteError(['BASICS', 'PHOTOS', 'PROMPTS']);
       return assembleReview(userId, record);
     },
 
-    async publish(userId) {
+    async publish(userId: string) {
       return assembleReview(userId, await repository.publish(userId));
     },
   };
 }
+
+export type ProfilePublicationService = ReturnType<typeof createProfilePublicationService>;

@@ -16,90 +16,74 @@ export function createDiscoveryService(
   getDeliveryUrl: (publicId: string, version: number) => string,
   clock: () => Date = () => new Date(),
 ) {
-  function position(scope: string, cursor: string | undefined): PagePosition {
-    return cursor === undefined
-      ? { ceiling: clock().toISOString() }
-      : decodeDiscoveryCursor(cursor, scope);
-  }
+  /** Public profiles by user id, without any that is no longer complete enough to show. */
   async function assemble(records: PublicProfileRecord[]): Promise<Map<string, DiscoveryProfile>> {
     const media = await repository.media(records.map((record) => record.userId));
-    return new Map(
-      records
-        .filter(
-          (record) =>
-            media.photos.filter((photo) => photo.userId === record.userId).length >= 4 &&
-            media.prompts.filter((prompt) => prompt.userId === record.userId).length === 3,
-        )
-        .map((record) => [
-          record.userId,
-          discoveryProfileSchema.parse({
-            userId: record.userId,
-            displayName: record.displayName,
-            age: record.age,
-            locationLabel: record.locationLabel,
-            genderIdentity: record.genderIdentity,
-            pronouns: record.pronouns,
-            heightCm: record.heightCm,
-            relationshipIntent: record.relationshipIntent,
-            photos: media.photos
-              .filter((photo) => photo.userId === record.userId)
-              .map((photo) => ({
-                id: photo.id,
-                position: photo.position,
-                height: photo.height,
-                width: photo.width,
-                deliveryUrl: getDeliveryUrl(photo.providerPublicId, photo.providerVersion),
-              })),
-            prompts: media.prompts
-              .filter((prompt) => prompt.userId === record.userId)
-              .map((prompt) => ({
-                id: prompt.id,
-                position: prompt.position,
-                promptId: prompt.promptId,
-                answer: prompt.answer,
-              })),
-          }),
-        ]),
-    );
-  }
-  function nextCursor<T>(
-    records: T[],
-    limit: number,
-    scope: string,
-    ceiling: string,
-    key: (record: T) => { id: string; at: string },
-  ): string | null {
-    const last = records[limit - 1];
-    return records.length > limit && last !== undefined
-      ? encodeDiscoveryCursor(scope, { ...key(last), ceiling })
-      : null;
-  }
-  return {
-    async browse(this: void, viewerId: string, query: DiscoveryQuery) {
-      const scope = `discovery:${viewerId}:${query.radiusKm}:${query.minAge}:${query.maxAge}`;
-      const start = position(scope, query.cursor);
-      const records = await repository.browse(viewerId, query, start);
-      const profiles = await assemble(records.slice(0, query.limit));
-      return {
-        data: [...profiles.values()],
-        nextCursor: nextCursor(records, query.limit, scope, start.ceiling, (row) => ({
-          id: row.userId,
-          at: row.cursorAt,
+    const profiles = new Map<string, DiscoveryProfile>();
+    for (const record of records) {
+      const photos = media.photos.filter((photo) => photo.userId === record.userId);
+      const prompts = media.prompts.filter((prompt) => prompt.userId === record.userId);
+      if (photos.length < 4 || prompts.length !== 3) continue;
+      // The response schema is the allowlist: it strips every column that is not public.
+      const profile = discoveryProfileSchema.parse({
+        ...record,
+        photos: photos.map((photo) => ({
+          ...photo,
+          deliveryUrl: getDeliveryUrl(photo.providerPublicId, photo.providerVersion),
         })),
-      };
-    },
-    async inbox(this: void, viewerId: string, query: InboxQuery) {
-      const scope = `inbox:${viewerId}`;
-      const start = position(scope, query.cursor);
-      const records = await repository.inbox(viewerId, query, start);
-      const selected = records.slice(0, query.limit);
-      const profiles = await assemble(selected);
-      const data: IncomingPullRequest[] = selected
-        .filter((row) => profiles.has(row.userId))
-        .map((row) =>
+        prompts,
+      });
+      profiles.set(record.userId, profile);
+    }
+    return profiles;
+  }
+  /** One page of rows whose member can still be shown, and the cursor for the page after it. */
+  async function page<Row extends PublicProfileRecord, Item>(
+    scope: string,
+    query: InboxQuery,
+    load: (start: PagePosition) => Promise<Row[]>,
+    key: (row: Row) => { id: string; at: string },
+    present: (row: Row, profile: DiscoveryProfile) => Item,
+  ) {
+    const start: PagePosition =
+      query.cursor === undefined
+        ? { ceiling: clock().toISOString() }
+        : decodeDiscoveryCursor(query.cursor, scope);
+    const records = await load(start);
+    const selected = records.slice(0, query.limit);
+    const profiles = await assemble(selected);
+    const last = selected.at(-1);
+    return {
+      data: selected.flatMap((row) => {
+        const profile = profiles.get(row.userId);
+        return profile === undefined ? [] : [present(row, profile)];
+      }),
+      nextCursor:
+        records.length > query.limit && last !== undefined
+          ? encodeDiscoveryCursor(scope, { ...key(last), ceiling: start.ceiling })
+          : null,
+    };
+  }
+  const { send, respond, pass, block, report } = repository;
+  return {
+    browse: (viewerId: string, query: DiscoveryQuery) =>
+      page(
+        `discovery:${viewerId}:${query.radiusKm}:${query.minAge}:${query.maxAge}`,
+        query,
+        (start) => repository.browse(viewerId, query, start),
+        (row) => ({ id: row.userId, at: row.cursorAt }),
+        (_row, profile) => profile,
+      ),
+    inbox: (viewerId: string, query: InboxQuery) =>
+      page(
+        `inbox:${viewerId}`,
+        query,
+        (start) => repository.inbox(viewerId, query, start),
+        (row) => ({ id: row.requestId, at: row.requestAt }),
+        (row, sender): IncomingPullRequest =>
           incomingPullRequestSchema.parse({
             id: row.requestId,
-            sender: profiles.get(row.userId),
+            sender,
             comment: row.comment,
             createdAt: row.requestAt,
             target:
@@ -116,44 +100,20 @@ export function createDiscoveryService(
                     answer: row.promptAnswer,
                   },
           }),
-        );
-      return {
-        data,
-        nextCursor: nextCursor(records, query.limit, scope, start.ceiling, (row) => ({
-          id: row.requestId,
-          at: row.requestAt,
-        })),
-      };
-    },
-    async listMatches(this: void, viewerId: string, query: InboxQuery) {
-      const scope = `matches:${viewerId}`;
-      const start = position(scope, query.cursor);
-      const records = await repository.listMatches(viewerId, query, start);
-      const selected = records.slice(0, query.limit);
-      const profiles = await assemble(selected);
-      const data: Match[] = selected
-        .filter((row) => profiles.has(row.userId))
-        .map((row) => ({
-          id: row.matchId,
-          profile: profiles.get(row.userId)!,
-          createdAt: row.matchAt,
-        }));
-      return {
-        data,
-        nextCursor: nextCursor(records, query.limit, scope, start.ceiling, (row) => ({
-          id: row.matchId,
-          at: row.matchAt,
-        })),
-      };
-    },
-    send: (viewerId: string, input: Parameters<DiscoveryRepository['send']>[1]) =>
-      repository.send(viewerId, input),
-    respond: (viewerId: string, requestId: string, decision: 'MERGED' | 'DECLINED') =>
-      repository.respond(viewerId, requestId, decision),
-    pass: (viewerId: string, otherId: string) => repository.pass(viewerId, otherId),
-    block: (viewerId: string, otherId: string) => repository.block(viewerId, otherId),
-    report: (viewerId: string, input: Parameters<DiscoveryRepository['report']>[1]) =>
-      repository.report(viewerId, input),
+      ),
+    listMatches: (viewerId: string, query: InboxQuery) =>
+      page(
+        `matches:${viewerId}`,
+        query,
+        (start) => repository.listMatches(viewerId, query, start),
+        (row) => ({ id: row.matchId, at: row.matchAt }),
+        (row, profile): Match => ({ id: row.matchId, profile, createdAt: row.matchAt }),
+      ),
+    send,
+    respond,
+    pass,
+    block,
+    report,
   };
 }
 

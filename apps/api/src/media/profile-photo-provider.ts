@@ -1,6 +1,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 import { PROFILE_PHOTO_MAX_BYTES, type CreateProfilePhotoRequest } from '@pro-date/contracts';
+import type { NewProfilePhotoRecord } from '@pro-date/database';
 import { v2 as cloudinary } from 'cloudinary';
 import { z } from 'zod';
 
@@ -35,7 +36,7 @@ const cloudinaryListResponseSchema = z.object({
 });
 
 /** Every profile upload lives under this folder; nothing outside it is ever listed or deleted. */
-export const PROFILE_UPLOAD_ROOT = 'pro-date/users/';
+const PROFILE_UPLOAD_ROOT = 'pro-date/users/';
 const profileUploadPattern =
   /^pro-date\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/profile\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -62,10 +63,8 @@ export interface ProfilePhotoCloudinaryClient {
   verifyResponse: (publicId: string, version: number, signature: string) => boolean;
 }
 
-export type ProfilePhotoProviderErrorCode = 'INELIGIBLE_MEDIA' | 'INVALID_UPLOAD_PROOF';
-
 export class ProfilePhotoProviderError extends Error {
-  constructor(public readonly code: ProfilePhotoProviderErrorCode) {
+  constructor(public readonly code: 'INELIGIBLE_MEDIA' | 'INVALID_UPLOAD_PROOF') {
     super(
       code === 'INVALID_UPLOAD_PROOF'
         ? 'The upload proof is invalid.'
@@ -83,16 +82,8 @@ interface ProfilePhotoProviderOptions {
   randomId?: () => string;
 }
 
-export interface ConfirmedProfilePhoto {
-  bytes: number;
+export interface ConfirmedProfilePhoto extends NewProfilePhotoRecord {
   deliveryUrl: string;
-  format: string;
-  height: number;
-  position: number;
-  providerAssetId: string;
-  providerPublicId: string;
-  providerVersion: number;
-  width: number;
 }
 
 export function createProfilePhotoProvider({
@@ -107,10 +98,8 @@ export function createProfilePhotoProvider({
       userId: string,
       upload: CreateProfilePhotoRequest,
     ): Promise<ConfirmedProfilePhoto> {
-      const expectedPrefix = `pro-date/users/${userId}/profile/`;
-
       if (
-        !upload.publicId.startsWith(expectedPrefix) ||
+        !upload.publicId.startsWith(`pro-date/users/${userId}/profile/`) ||
         !client.verifyResponse(upload.publicId, upload.version, upload.signature)
       ) {
         throw new ProfilePhotoProviderError('INVALID_UPLOAD_PROOF');
@@ -155,19 +144,18 @@ export function createProfilePhotoProvider({
     createUploadIntent(userId: string) {
       const publicId = `pro-date/users/${userId}/profile/${randomId()}`;
       const timestamp = Math.floor(clock().getTime() / 1000);
-      const parameters = {
-        format: 'jpg',
-        overwrite: false,
-        public_id: publicId,
-        timestamp,
-      } satisfies UploadParameters;
 
       return {
         apiKey,
         cloudName,
         maxBytes: PROFILE_PHOTO_MAX_BYTES,
         publicId,
-        signature: client.signUpload(parameters),
+        signature: client.signUpload({
+          format: 'jpg',
+          overwrite: false,
+          public_id: publicId,
+          timestamp,
+        }),
         timestamp,
         uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
       };
@@ -237,6 +225,8 @@ export function createProfilePhotoProvider({
   };
 }
 
+const uploadedImage = { resource_type: 'image', type: 'upload' } as const;
+
 interface CloudinaryClientOptions {
   apiKey: string;
   apiSecret: string;
@@ -267,26 +257,16 @@ export function createCloudinaryProfilePhotoClient({
         version,
       }),
     deleteResource: (publicId) =>
-      cloudinary.uploader.destroy(publicId, {
-        invalidate: true,
-        resource_type: 'image',
-        type: 'upload',
-      }),
+      cloudinary.uploader.destroy(publicId, { ...uploadedImage, invalidate: true }),
     deleteResourcesByPrefix: (prefix) =>
-      cloudinary.api.delete_resources_by_prefix(prefix, {
-        invalidate: true,
-        resource_type: 'image',
-        type: 'upload',
-      }),
-    getResource: (publicId) =>
-      cloudinary.api.resource(publicId, { resource_type: 'image', type: 'upload' }),
+      cloudinary.api.delete_resources_by_prefix(prefix, { ...uploadedImage, invalidate: true }),
+    getResource: (publicId) => cloudinary.api.resource(publicId, uploadedImage),
     // Admin API listing; with a prefix, results come back in public ID order.
     listResources: (prefix, cursor) =>
       cloudinary.api.resources({
+        ...uploadedImage,
         max_results: 500,
         prefix,
-        resource_type: 'image',
-        type: 'upload',
         ...(cursor === undefined ? {} : { next_cursor: cursor }),
       }),
     signUpload: (parameters) => cloudinary.utils.api_sign_request(parameters, apiSecret),

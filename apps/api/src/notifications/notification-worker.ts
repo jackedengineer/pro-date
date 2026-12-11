@@ -28,15 +28,12 @@ export function createNotificationWorker(ports: WorkerPorts) {
         try {
           if (closed || now() < circuitUntil) return;
           const result = await ports.provider!.receipt(receipt.ticketId);
-          if ('code' in result && result.code === 'CONFIGURATION') openCircuit();
+          const code = 'code' in result ? result.code : null;
+          if (code === 'CONFIGURATION') openCircuit();
           const status =
-            result.kind === 'OK'
-              ? 'OK'
-              : result.kind === 'ERROR' && result.code !== 'CONFIGURATION'
-                ? 'ERROR'
-                : 'PENDING';
-          await ports.receipts.finish(receipt, status, 'code' in result ? result.code : null);
-          if ('code' in result && result.code === 'INVALID_DEVICE')
+            code === 'CONFIGURATION' || result.kind === 'RETRYABLE' ? 'PENDING' : result.kind;
+          await ports.receipts.finish(receipt, status, code);
+          if (code === 'INVALID_DEVICE')
             await ports.jobs.retire(receipt.deviceId, receipt.deviceGeneration);
           ports.observe('push_receipt', { outcome: status });
         } catch (failure: unknown) {
@@ -73,10 +70,10 @@ export function createNotificationWorker(ports: WorkerPorts) {
             payload: attempt.payload,
             ttl: Math.min(ttl, 86400),
           });
-          if ('code' in result && result.code === 'CONFIGURATION') openCircuit();
+          const code = 'code' in result ? result.code : null;
+          if (code === 'CONFIGURATION') openCircuit();
           // Credential repair must not permanently discard an otherwise eligible alert.
-          const outcome =
-            'code' in result && result.code === 'CONFIGURATION' ? 'RETRYABLE' : result.kind;
+          const outcome = code === 'CONFIGURATION' ? 'RETRYABLE' : result.kind;
           const delay = Math.min(
             900_000,
             Math.max(
@@ -86,15 +83,15 @@ export function createNotificationWorker(ports: WorkerPorts) {
           );
           await ports.jobs.finish(attempt, {
             outcome,
-            errorCode: 'code' in result ? result.code : null,
+            errorCode: code,
             ...(result.kind === 'ACCEPTED' ? { ticketId: result.ticketId } : {}),
             nextAttemptAt: new Date(Math.max(now() + Math.ceil(delay), circuitUntil)),
           });
-          if ('code' in result && result.code === 'INVALID_DEVICE')
+          if (code === 'INVALID_DEVICE')
             await ports.jobs.retire(attempt.deviceId, attempt.deviceGeneration);
           ports.observe('push_attempt', {
             outcome,
-            code: 'code' in result ? result.code : 'NONE',
+            code: code ?? 'NONE',
             attempt: attempt.attemptNumber,
             durationMs: Math.max(0, now() - startedAt),
             queueAgeMs: Math.max(0, startedAt - attempt.createdAt.getTime()),

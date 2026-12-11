@@ -1,84 +1,10 @@
-import {
-  apiErrorResponseSchema,
-  profileReviewResponseSchema,
-  type ProfileReview,
-} from '@pro-date/contracts';
+import { apiErrorResponseSchema, profileReviewResponseSchema } from '@pro-date/contracts';
 import { ProfileIncompleteError } from '@pro-date/database';
-import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createApiApp, type ApiAppOptions } from '../src/app.js';
-
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
-const userId = '729438da-99b3-4d3d-b566-bfe94401829b';
-const review: ProfileReview = {
-  missingSections: [],
-  photos: Array.from({ length: 4 }, (_, position) => ({
-    deliveryUrl: `https://res.cloudinary.com/pro-date-dev/image/upload/profile-${position}.jpg`,
-    height: 1600,
-    id: `00000000-0000-4000-8000-${(position + 1).toString().padStart(12, '0')}`,
-    position,
-    width: 1200,
-  })),
-  profile: {
-    arePronounsVisible: true,
-    birthDate: '1998-08-19',
-    displayName: 'Avery',
-    genderIdentity: 'Non-binary',
-    hasLocation: true,
-    heightCm: 173,
-    interestedIn: ['WOMEN'],
-    isGenderVisible: true,
-    isHeightVisible: true,
-    locationLabel: 'Bengaluru, Karnataka',
-    onboardingStatus: 'IN_PROGRESS',
-    onboardingStep: 'REVIEW',
-    pronouns: 'they/them',
-    relationshipIntent: 'LONG_TERM',
-  },
-  prompts: [
-    {
-      answer: 'I build tiny tools that make creative work feel lighter.',
-      id: '10000000-0000-4000-8000-000000000001',
-      position: 0,
-      promptId: 'weekend_build',
-    },
-    {
-      answer: 'Coffee, a long walk, and one wildly specific playlist.',
-      id: '10000000-0000-4000-8000-000000000002',
-      position: 1,
-      promptId: 'debug_bad_day',
-    },
-    {
-      answer: 'Curious questions, kind reviews, and excellent snack choices.',
-      id: '10000000-0000-4000-8000-000000000003',
-      position: 2,
-      promptId: 'merge_criteria',
-    },
-  ],
-  publishedAt: null,
-};
-
-function createTestApp(options: ApiAppOptions = {}) {
-  return createApiApp({
-    logger: pino({ level: 'silent' }),
-    requestId: () => requestId,
-    ...options,
-  });
-}
-
-function authenticatedOptions(overrides: ApiAppOptions = {}): ApiAppOptions {
-  return {
-    findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-      id: userId,
-      onboardingStatus: 'IN_PROGRESS',
-      onboardingStep: 'REVIEW',
-    }),
-    resolveClerkSubject: () => 'user_private_clerk_subject',
-    ...overrides,
-  };
-}
+import { createMemberApp, createTestApp, requestId, userId } from './app-support.js';
+import { publishedReview, review } from './profile-fixtures.js';
 
 describe('profile publication routes', () => {
   it('requires authentication for profile review', async () => {
@@ -90,16 +16,7 @@ describe('profile publication routes', () => {
   it('keeps review unavailable until all earlier onboarding steps are committed', async () => {
     const get = vi.fn();
     const response = await request(
-      createTestApp(
-        authenticatedOptions({
-          findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-            id: userId,
-            onboardingStatus: 'IN_PROGRESS',
-            onboardingStep: 'PROMPTS',
-          }),
-          profilePublicationService: { get, publish: vi.fn() },
-        }),
-      ),
+      createMemberApp('PROMPTS', { profilePublicationService: { get, publish: vi.fn() } }),
     )
       .get('/v1/users/me/profile-review')
       .expect(409);
@@ -111,7 +28,7 @@ describe('profile publication routes', () => {
   it('returns the complete server-owned review model', async () => {
     const get = vi.fn().mockResolvedValue(review);
     const response = await request(
-      createTestApp(authenticatedOptions({ profilePublicationService: { get, publish: vi.fn() } })),
+      createMemberApp('REVIEW', { profilePublicationService: { get, publish: vi.fn() } }),
     )
       .get('/v1/users/me/profile-review')
       .expect(200);
@@ -121,18 +38,9 @@ describe('profile publication routes', () => {
   });
 
   it('publishes an eligible profile idempotently', async () => {
-    const publishedReview: ProfileReview = {
-      ...review,
-      profile: {
-        ...review.profile,
-        onboardingStatus: 'COMPLETE',
-        onboardingStep: 'COMPLETE',
-      },
-      publishedAt: '2026-10-07T08:45:30.000Z',
-    };
     const publish = vi.fn().mockResolvedValue(publishedReview);
     const response = await request(
-      createTestApp(authenticatedOptions({ profilePublicationService: { get: vi.fn(), publish } })),
+      createMemberApp('REVIEW', { profilePublicationService: { get: vi.fn(), publish } }),
     )
       .put('/v1/users/me/profile-publication')
       .expect(200);
@@ -142,15 +50,9 @@ describe('profile publication routes', () => {
   });
 
   it('returns safe missing-section diagnostics for an incomplete profile', async () => {
+    const publish = vi.fn().mockRejectedValue(new ProfileIncompleteError(['PHOTOS']));
     const response = await request(
-      createTestApp(
-        authenticatedOptions({
-          profilePublicationService: {
-            get: vi.fn(),
-            publish: vi.fn().mockRejectedValue(new ProfileIncompleteError(['PHOTOS'])),
-          },
-        }),
-      ),
+      createMemberApp('REVIEW', { profilePublicationService: { get: vi.fn(), publish } }),
     )
       .put('/v1/users/me/profile-publication')
       .expect(409);

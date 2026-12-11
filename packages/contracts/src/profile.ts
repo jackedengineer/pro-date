@@ -1,27 +1,16 @@
 import { z } from 'zod';
 
 import { onboardingStatusSchema, onboardingStepSchema } from './current-user';
+import { dataResponse } from './response';
 
-function hasNoAsciiControlCharacters(value: string): boolean {
-  return Array.from(value).every((character) => {
-    const codePoint = character.codePointAt(0);
-
-    return codePoint !== undefined && codePoint >= 32 && codePoint !== 127;
-  });
-}
-
-export const displayNameSchema = z
-  .string()
-  .trim()
-  .min(2)
-  .max(40)
-  .refine(hasNoAsciiControlCharacters);
-
-export const birthDateSchema = z.iso.date();
+const hasNoAsciiControlCharacters = (value: string) =>
+  Array.from(value).every((character) => character >= ' ' && character !== '\u007f');
 
 const profileTextSchema = (maximumLength: number) =>
   z.string().trim().min(2).max(maximumLength).refine(hasNoAsciiControlCharacters);
 
+export const birthDateSchema = z.iso.date();
+export const displayNameSchema = profileTextSchema(40);
 export const genderIdentitySchema = profileTextSchema(40);
 export const pronounsSchema = profileTextSchema(30);
 
@@ -77,24 +66,13 @@ export const updateProfileRequestSchema = z
     location: locationUpdateSchema.optional(),
     preferences: preferencesUpdateSchema.optional(),
   })
-  .refine(
-    (profile) =>
-      [
-        profile.birthDate,
-        profile.displayName,
-        profile.height,
-        profile.identity,
-        profile.location,
-        profile.preferences,
-      ].filter((value) => value !== undefined).length === 1,
-    {
-      message: 'Update exactly one profile field at a time.',
-      path: ['profile'],
-    },
-  );
+  .refine((profile) => Object.values(profile).filter((value) => value !== undefined).length === 1, {
+    message: 'Update exactly one profile field at a time.',
+    path: ['profile'],
+  });
 
-export const profileResponseSchema = z.object({
-  data: z.object({
+export const profileResponseSchema = dataResponse(
+  z.object({
     arePronounsVisible: z.boolean(),
     birthDate: birthDateSchema.nullable(),
     displayName: displayNameSchema.nullable(),
@@ -110,8 +88,7 @@ export const profileResponseSchema = z.object({
     pronouns: pronounsSchema.nullable(),
     relationshipIntent: relationshipIntentSchema.nullable(),
   }),
-  requestId: z.uuid(),
-});
+);
 
 export function isAtLeastAge(
   birthDate: string,
@@ -127,13 +104,9 @@ export function isAtLeastAge(
     return false;
   }
 
-  const birthYear = Number(birthDate.slice(0, 4));
-  const birthMonthDay = birthDate.slice(5);
-  const referenceYear = Number(referenceDate.slice(0, 4));
-  const referenceMonthDay = referenceDate.slice(5);
-  const age = referenceYear - birthYear - (referenceMonthDay < birthMonthDay ? 1 : 0);
-
-  return age >= minimumAge;
+  const years = Number(referenceDate.slice(0, 4)) - Number(birthDate.slice(0, 4));
+  const isBirthdayAhead = referenceDate.slice(5) < birthDate.slice(5);
+  return (isBirthdayAhead ? years - 1 : years) >= minimumAge;
 }
 
 export type ProfileResponse = z.infer<typeof profileResponseSchema>;

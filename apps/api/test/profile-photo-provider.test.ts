@@ -9,42 +9,45 @@ import {
 const userId = '729438da-99b3-4d3d-b566-bfe94401829b';
 const uploadId = '7d256e61-ed8f-41ba-a8bb-7b5dcc279f29';
 const publicId = `pro-date/users/${userId}/profile/${uploadId}`;
+const foreignPublicId = `pro-date/users/c0b4c84f-68cb-4ba0-b120-7f5af320be1e/profile/${uploadId}`;
+const upload = { position: 0, publicId, signature: 'a'.repeat(40), version: 1_790_000_001 };
+const resource = {
+  asset_id: 'asset-immutable-id',
+  bytes: 1_250_000,
+  format: 'jpg',
+  height: 1600,
+  public_id: publicId,
+  resource_type: 'image',
+  type: 'upload',
+  version: 1_790_000_001,
+  width: 1200,
+};
 
-function createClient(
-  overrides: Partial<ProfilePhotoCloudinaryClient> = {},
-): ProfilePhotoCloudinaryClient {
-  return {
+function setup(overrides: Partial<ProfilePhotoCloudinaryClient> = {}) {
+  const client: ProfilePhotoCloudinaryClient = {
     buildDeliveryUrl: vi.fn().mockReturnValue('https://res.cloudinary.com/demo/profile.jpg'),
     deleteResource: vi.fn().mockResolvedValue({ result: 'ok' }),
     deleteResourcesByPrefix: vi.fn().mockResolvedValue({ deleted: {} }),
-    getResource: vi.fn().mockResolvedValue({
-      asset_id: 'asset-immutable-id',
-      bytes: 1_250_000,
-      format: 'jpg',
-      height: 1600,
-      public_id: publicId,
-      resource_type: 'image',
-      type: 'upload',
-      version: 1_790_000_001,
-      width: 1200,
-    }),
+    getResource: vi.fn().mockResolvedValue(resource),
     listResources: vi.fn().mockResolvedValue({ resources: [] }),
     signUpload: vi.fn().mockReturnValue('a'.repeat(40)),
     verifyResponse: vi.fn().mockReturnValue(true),
     ...overrides,
   };
+  const provider = createProfilePhotoProvider({
+    apiKey: '123456789012345',
+    clock: () => new Date('2026-10-06T12:00:00.000Z'),
+    cloudName: 'pro-date-dev',
+    client,
+    randomId: () => uploadId,
+  });
+  return { client, provider };
 }
+const invalidProof: Partial<ProfilePhotoProviderError> = { code: 'INVALID_UPLOAD_PROOF' };
 
 describe('profile photo provider', () => {
   it('creates an authenticated upload intent scoped to the internal user', () => {
-    const client = createClient();
-    const provider = createProfilePhotoProvider({
-      apiKey: '123456789012345',
-      clock: () => new Date('2026-10-06T12:00:00.000Z'),
-      cloudName: 'pro-date-dev',
-      client,
-      randomId: () => uploadId,
-    });
+    const { client, provider } = setup();
 
     expect(provider.createUploadIntent(userId)).toEqual({
       apiKey: '123456789012345',
@@ -64,59 +67,26 @@ describe('profile photo provider', () => {
   });
 
   it('rejects a forged upload response before reading provider metadata', async () => {
-    const client = createClient({ verifyResponse: vi.fn().mockReturnValue(false) });
-    const provider = createProfilePhotoProvider({
-      apiKey: 'key',
-      cloudName: 'cloud',
-      client,
-    });
+    const { client, provider } = setup({ verifyResponse: vi.fn().mockReturnValue(false) });
 
     await expect(
-      provider.confirmUpload(userId, {
-        position: 0,
-        publicId,
-        signature: 'b'.repeat(40),
-        version: 1_790_000_001,
-      }),
-    ).rejects.toMatchObject<Partial<ProfilePhotoProviderError>>({ code: 'INVALID_UPLOAD_PROOF' });
+      provider.confirmUpload(userId, { ...upload, signature: 'b'.repeat(40) }),
+    ).rejects.toMatchObject(invalidProof);
     expect(client.getResource).not.toHaveBeenCalled();
   });
 
   it('rejects a validly signed asset belonging to another user', async () => {
-    const client = createClient();
-    const provider = createProfilePhotoProvider({
-      apiKey: 'key',
-      cloudName: 'cloud',
-      client,
-    });
+    const { provider } = setup();
 
     await expect(
-      provider.confirmUpload(userId, {
-        position: 0,
-        publicId:
-          'pro-date/users/c0b4c84f-68cb-4ba0-b120-7f5af320be1e/profile/7d256e61-ed8f-41ba-a8bb-7b5dcc279f29',
-        signature: 'a'.repeat(40),
-        version: 1_790_000_001,
-      }),
-    ).rejects.toMatchObject<Partial<ProfilePhotoProviderError>>({ code: 'INVALID_UPLOAD_PROOF' });
+      provider.confirmUpload(userId, { ...upload, publicId: foreignPublicId }),
+    ).rejects.toMatchObject(invalidProof);
   });
 
   it('returns canonical provider metadata for an eligible uploaded photo', async () => {
-    const client = createClient();
-    const provider = createProfilePhotoProvider({
-      apiKey: 'key',
-      cloudName: 'cloud',
-      client,
-    });
+    const { client, provider } = setup();
 
-    await expect(
-      provider.confirmUpload(userId, {
-        position: 2,
-        publicId,
-        signature: 'a'.repeat(40),
-        version: 1_790_000_001,
-      }),
-    ).resolves.toEqual({
+    await expect(provider.confirmUpload(userId, { ...upload, position: 2 })).resolves.toEqual({
       bytes: 1_250_000,
       deliveryUrl: 'https://res.cloudinary.com/demo/profile.jpg',
       format: 'jpg',
@@ -138,97 +108,63 @@ describe('profile photo provider', () => {
     { type: 'authenticated' },
     { width: 599 },
   ])('rejects ineligible canonical media metadata: %o', async (invalidField) => {
-    const client = createClient({
-      getResource: vi.fn().mockResolvedValue({
-        asset_id: 'asset-immutable-id',
-        bytes: 1_250_000,
-        format: 'jpg',
-        height: 1600,
-        public_id: publicId,
-        resource_type: 'image',
-        type: 'upload',
-        version: 1_790_000_001,
-        width: 1200,
-        ...invalidField,
-      }),
-    });
-    const provider = createProfilePhotoProvider({
-      apiKey: 'key',
-      cloudName: 'cloud',
-      client,
+    const { provider } = setup({
+      getResource: vi.fn().mockResolvedValue({ ...resource, ...invalidField }),
     });
 
-    await expect(
-      provider.confirmUpload(userId, {
-        position: 0,
-        publicId,
-        signature: 'a'.repeat(40),
-        version: 1_790_000_001,
-      }),
-    ).rejects.toMatchObject<Partial<ProfilePhotoProviderError>>({ code: 'INELIGIBLE_MEDIA' });
+    await expect(provider.confirmUpload(userId, upload)).rejects.toMatchObject<
+      Partial<ProfilePhotoProviderError>
+    >({ code: 'INELIGIBLE_MEDIA' });
   });
 
   it('deletes only an asset scoped to the current internal user', async () => {
-    const client = createClient();
-    const provider = createProfilePhotoProvider({ apiKey: 'key', cloudName: 'cloud', client });
+    const { client, provider } = setup();
 
     await expect(provider.deleteUpload(userId, publicId)).resolves.toBeUndefined();
     expect(client.deleteResource).toHaveBeenCalledWith(publicId);
-    await expect(
-      provider.deleteUpload(
-        userId,
-        'pro-date/users/c0b4c84f-68cb-4ba0-b120-7f5af320be1e/profile/7d256e61-ed8f-41ba-a8bb-7b5dcc279f29',
-      ),
-    ).rejects.toMatchObject<Partial<ProfilePhotoProviderError>>({ code: 'INVALID_UPLOAD_PROOF' });
+    await expect(provider.deleteUpload(userId, foreignPublicId)).rejects.toMatchObject(
+      invalidProof,
+    );
   });
 
   it('lists only uploads that match our own profile asset scheme', async () => {
-    const listResources = vi.fn().mockResolvedValue({
-      next_cursor: 'page-2',
-      resources: [
-        { created_at: '2026-10-01T12:00:00Z', public_id: publicId },
-        { created_at: '2026-10-01T12:00:00Z', public_id: `pro-date/users/${userId}/profile/../x` },
-        { created_at: '2026-10-01T12:00:00Z', public_id: 'pro-date/users/brand/banner' },
-      ],
-    });
-    const provider = createProfilePhotoProvider({
-      apiKey: '123456789012345',
-      cloudName: 'pro-date-dev',
-      client: createClient({ listResources }),
+    const created_at = '2026-10-01T12:00:00Z';
+    const { client, provider } = setup({
+      listResources: vi.fn().mockResolvedValue({
+        next_cursor: 'page-2',
+        resources: [
+          { created_at, public_id: publicId },
+          { created_at, public_id: `pro-date/users/${userId}/profile/../x` },
+          { created_at, public_id: 'pro-date/users/brand/banner' },
+        ],
+      }),
     });
 
     await expect(provider.listUploads('page-1')).resolves.toEqual({
-      assets: [{ createdAt: new Date('2026-10-01T12:00:00Z'), publicId, userId }],
+      assets: [{ createdAt: new Date(created_at), publicId, userId }],
       nextCursor: 'page-2',
     });
-    expect(listResources).toHaveBeenCalledWith('pro-date/users/', 'page-1');
+    expect(client.listResources).toHaveBeenCalledWith('pro-date/users/', 'page-1');
   });
 
   it('refuses a listing it cannot read', async () => {
-    const provider = createProfilePhotoProvider({
-      apiKey: '123456789012345',
-      cloudName: 'pro-date-dev',
-      client: createClient({ listResources: vi.fn().mockResolvedValue({ rows: [] }) }),
-    });
+    const { provider } = setup({ listResources: vi.fn().mockResolvedValue({ rows: [] }) });
 
     await expect(provider.listUploads(undefined)).rejects.toThrow('unexpected listing response');
   });
 
   it("deletes everything under one member's folder and nothing else", async () => {
-    const deleteResourcesByPrefix = vi
-      .fn()
-      .mockResolvedValueOnce({ deleted: { a: 'deleted' }, partial: true })
-      .mockResolvedValueOnce({ deleted: { b: 'deleted' } });
-    const provider = createProfilePhotoProvider({
-      apiKey: '123456789012345',
-      cloudName: 'pro-date-dev',
-      client: createClient({ deleteResourcesByPrefix }),
+    const { client, provider } = setup({
+      deleteResourcesByPrefix: vi
+        .fn()
+        .mockResolvedValueOnce({ deleted: { a: 'deleted' }, partial: true })
+        .mockResolvedValueOnce({ deleted: { b: 'deleted' } }),
     });
 
     await provider.deleteAllUploads(userId);
 
-    expect(deleteResourcesByPrefix).toHaveBeenCalledTimes(2);
-    expect(deleteResourcesByPrefix).toHaveBeenCalledWith(`pro-date/users/${userId}/`);
+    expect(client.deleteResourcesByPrefix).toHaveBeenCalledTimes(2);
+    expect(client.deleteResourcesByPrefix).toHaveBeenCalledWith(`pro-date/users/${userId}/`);
     await expect(provider.deleteAllUploads('')).rejects.toThrow('A user id is required.');
     await expect(provider.deleteAllUploads('../other')).rejects.toThrow('A user id is required.');
   });

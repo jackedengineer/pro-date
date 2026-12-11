@@ -55,15 +55,14 @@ describe('client address forwarding', () => {
 
 describe('container request rewriting', () => {
   it('targets the container while keeping path, query, method, body and upgrade headers', async () => {
-    const original = new Request(
-      'https://merge-api.jacked.dev/v1/conversations/abc/messages?limit=5',
-      {
+    const url = 'https://merge-api.jacked.dev/v1/conversations/abc/messages?limit=5';
+    const forwarded = toContainerRequest(
+      new Request(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer t' },
         body: JSON.stringify({ body: 'hi' }),
-      },
+      }),
     );
-    const forwarded = toContainerRequest(original);
     expect(forwarded.url).toBe('http://container/v1/conversations/abc/messages?limit=5');
     expect(forwarded.method).toBe('POST');
     expect(forwarded.headers.get('authorization')).toBe('Bearer t');
@@ -115,29 +114,25 @@ describe('container settings', () => {
 });
 
 describe('container configuration fingerprint', () => {
+  const image = 'registry/api@sha256:1';
+  const environment = containerEnvironment(env);
+
   it('is stable, order-independent and never contains secret values', async () => {
-    const environment = containerEnvironment(env);
     const reversed = Object.fromEntries(Object.entries(environment).reverse());
-    const first = await configFingerprint('registry/api@sha256:1', 'standard-1', environment);
+    const first = await configFingerprint(image, 'standard-1', environment);
     expect(first).toMatch(/^[0-9a-f]{32}$/);
-    expect(await configFingerprint('registry/api@sha256:1', 'standard-1', reversed)).toBe(first);
+    expect(await configFingerprint(image, 'standard-1', reversed)).toBe(first);
     expect(first).not.toContain('secret');
   });
 
   it('changes when the image, size or a rotated secret changes, forcing a rollout', async () => {
-    const environment = containerEnvironment(env);
-    const base = await configFingerprint('registry/api@sha256:1', 'standard-1', environment);
+    const base = await configFingerprint(image, 'standard-1', environment);
     expect(await configFingerprint('registry/api@sha256:2', 'standard-1', environment)).not.toBe(
       base,
     );
-    expect(await configFingerprint('registry/api@sha256:1', 'lite', environment)).not.toBe(base);
-    expect(
-      await configFingerprint(
-        'registry/api@sha256:1',
-        'standard-1',
-        containerEnvironment({ ...env, CLERK_SECRET_KEY: 'sk_test_rotated' }),
-      ),
-    ).not.toBe(base);
+    expect(await configFingerprint(image, 'lite', environment)).not.toBe(base);
+    const rotated = containerEnvironment({ ...env, CLERK_SECRET_KEY: 'sk_test_rotated' });
+    expect(await configFingerprint(image, 'standard-1', rotated)).not.toBe(base);
   });
 });
 

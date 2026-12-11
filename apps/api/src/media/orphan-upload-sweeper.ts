@@ -12,22 +12,16 @@ export interface OrphanSweepDependencies {
   now?: () => Date;
 }
 
-export interface OrphanSweepLimits {
+const defaultLimits = {
   /** Uploads younger than this may still be awaiting their confirmation request. */
-  minAgeMs: number;
-  /** Admin API listing calls per run; Cloudinary rate-limits them per hour. */
-  maxPages: number;
-  /** Deletions per run, so one run cannot flood the provider. */
-  maxDeletes: number;
-}
-
-export const defaultOrphanSweepLimits: OrphanSweepLimits = {
   minAgeMs: 24 * 60 * 60 * 1000,
+  /** Admin API listing calls per run; Cloudinary rate-limits them per hour. */
   maxPages: 10,
+  /** Deletions per run, so one run cannot flood the provider. */
   maxDeletes: 200,
 };
 
-export interface OrphanSweepResult {
+interface OrphanSweepResult {
   scanned: number;
   deleted: number;
   failed: number;
@@ -42,7 +36,7 @@ export interface OrphanSweepResult {
  */
 export async function sweepOrphanedUploads(
   dependencies: OrphanSweepDependencies,
-  limits: OrphanSweepLimits = defaultOrphanSweepLimits,
+  limits = defaultLimits,
 ): Promise<OrphanSweepResult> {
   const now = (dependencies.now ?? (() => new Date()))().getTime();
   const result: OrphanSweepResult = { scanned: 0, deleted: 0, failed: 0, complete: false };

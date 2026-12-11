@@ -4,14 +4,17 @@ import {
   healthResponseSchema,
   profileResponseSchema,
 } from '@pro-date/contracts';
-import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createApiApp, type ApiAppOptions } from '../src/app.js';
-
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
-const timestamp = '2026-10-04T11:00:00.000Z';
+import {
+  clerkSubject,
+  createMemberApp,
+  createTestApp,
+  requestId,
+  timestamp,
+  userId,
+} from './app-support.js';
 
 const emptyProfileDraft = {
   arePronounsVisible: true,
@@ -30,14 +33,13 @@ const emptyProfileDraft = {
   relationshipIntent: null,
 };
 
-function createTestApp(options: ApiAppOptions = {}) {
-  return createApiApp({
-    clock: () => new Date(timestamp),
-    logger: pino({ level: 'silent' }),
-    requestId: () => requestId,
-    ...options,
-  });
-}
+const newUser = { id: userId, onboardingStep: 'NAME', onboardingStatus: 'NOT_STARTED' } as const;
+const identity = {
+  arePronounsVisible: true,
+  genderIdentity: 'Non-binary',
+  isGenderVisible: false,
+  pronouns: 'they/them',
+};
 
 describe('API application', () => {
   it('rejects oversized JSON as a client error without echoing private content', async () => {
@@ -100,10 +102,7 @@ describe('API application', () => {
     expect(response.headers['x-content-type-options']).toBe('nosniff');
     expect(response.headers['x-powered-by']).toBeUndefined();
     expect(apiErrorResponseSchema.parse(response.body)).toEqual({
-      error: {
-        code: 'NOT_FOUND',
-        message: 'The requested resource was not found.',
-      },
+      error: { code: 'NOT_FOUND', message: 'The requested resource was not found.' },
       requestId,
     });
   });
@@ -116,10 +115,7 @@ describe('API application', () => {
       .expect(400);
 
     expect(apiErrorResponseSchema.parse(response.body)).toEqual({
-      error: {
-        code: 'MALFORMED_JSON',
-        message: 'The request body must contain valid JSON.',
-      },
+      error: { code: 'MALFORMED_JSON', message: 'The request body must contain valid JSON.' },
       requestId,
     });
     expect(JSON.stringify(response.body)).not.toContain('SyntaxError');
@@ -129,54 +125,28 @@ describe('API application', () => {
     const response = await request(createTestApp()).put('/v1/users/me').expect(401);
 
     expect(apiErrorResponseSchema.parse(response.body)).toEqual({
-      error: {
-        code: 'UNAUTHORIZED',
-        message: 'Authentication is required.',
-      },
+      error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
       requestId,
     });
   });
 
   it('creates or retrieves the current internal user without exposing the Clerk subject', async () => {
-    const findOrCreateCurrentUser = vi.fn().mockResolvedValue({
-      id: '729438da-99b3-4d3d-b566-bfe94401829b',
-      onboardingStep: 'NAME',
-      onboardingStatus: 'NOT_STARTED',
-    });
+    const findOrCreateCurrentUser = vi.fn().mockResolvedValue(newUser);
 
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser,
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-      }),
-    )
+    const response = await request(createMemberApp('NAME', { findOrCreateCurrentUser }))
       .put('/v1/users/me')
       .expect(200);
 
     expect(findOrCreateCurrentUser).toHaveBeenCalledOnce();
-    expect(findOrCreateCurrentUser).toHaveBeenCalledWith('user_private_clerk_subject');
-    expect(currentUserResponseSchema.parse(response.body)).toEqual({
-      data: {
-        id: '729438da-99b3-4d3d-b566-bfe94401829b',
-        onboardingStep: 'NAME',
-        onboardingStatus: 'NOT_STARTED',
-      },
-      requestId,
-    });
-    expect(JSON.stringify(response.body)).not.toContain('user_private_clerk_subject');
+    expect(findOrCreateCurrentUser).toHaveBeenCalledWith(clerkSubject);
+    expect(currentUserResponseSchema.parse(response.body)).toEqual({ data: newUser, requestId });
+    expect(JSON.stringify(response.body)).not.toContain(clerkSubject);
   });
 
   it('returns the same current user when bootstrap is repeated', async () => {
-    const currentUser = {
-      id: '729438da-99b3-4d3d-b566-bfe94401829b',
-      onboardingStep: 'BIRTHDAY' as const,
-      onboardingStatus: 'IN_PROGRESS' as const,
-    };
+    const currentUser = { id: userId, onboardingStep: 'BIRTHDAY', onboardingStatus: 'IN_PROGRESS' };
     const findOrCreateCurrentUser = vi.fn().mockResolvedValue(currentUser);
-    const app = createTestApp({
-      findOrCreateCurrentUser,
-      resolveClerkSubject: () => 'user_private_clerk_subject',
-    });
+    const app = createMemberApp('NAME', { findOrCreateCurrentUser });
 
     const firstResponse = await request(app).put('/v1/users/me').expect(200);
     const secondResponse = await request(app).put('/v1/users/me').expect(200);
@@ -193,18 +163,13 @@ describe('API application', () => {
       .expect(401);
 
     expect(apiErrorResponseSchema.parse(response.body)).toEqual({
-      error: {
-        code: 'UNAUTHORIZED',
-        message: 'Authentication is required.',
-      },
+      error: { code: 'UNAUTHORIZED', message: 'Authentication is required.' },
       requestId,
     });
   });
 
   it('returns field-level details for an invalid profile update', async () => {
-    const response = await request(
-      createTestApp({ resolveClerkSubject: () => 'user_private_clerk_subject' }),
-    )
+    const response = await request(createTestApp({ resolveClerkSubject: () => clerkSubject }))
       .patch('/v1/users/me/profile')
       .send({ displayName: 'A' })
       .expect(422);
@@ -226,51 +191,27 @@ describe('API application', () => {
   });
 
   it('persists a trimmed display name and advances onboarding', async () => {
-    const findOrCreateCurrentUser = vi.fn().mockResolvedValue({
-      id: '729438da-99b3-4d3d-b566-bfe94401829b',
-      onboardingStep: 'NAME',
-      onboardingStatus: 'NOT_STARTED',
-    });
-    const saveProfileDisplayName = vi.fn().mockResolvedValue({
-      ...emptyProfileDraft,
-      displayName: 'Ada',
-      onboardingStep: 'BIRTHDAY',
-    });
+    const findOrCreateCurrentUser = vi.fn().mockResolvedValue(newUser);
+    const saved = { ...emptyProfileDraft, displayName: 'Ada', onboardingStep: 'BIRTHDAY' };
+    const saveProfileDisplayName = vi.fn().mockResolvedValue(saved);
 
     const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser,
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileDisplayName,
-      }),
+      createMemberApp('NAME', { findOrCreateCurrentUser, saveProfileDisplayName }),
     )
       .patch('/v1/users/me/profile')
       .send({ displayName: '  Ada  ' })
       .expect(200);
 
-    expect(findOrCreateCurrentUser).toHaveBeenCalledWith('user_private_clerk_subject');
-    expect(saveProfileDisplayName).toHaveBeenCalledWith(
-      '729438da-99b3-4d3d-b566-bfe94401829b',
-      'Ada',
-    );
-    expect(profileResponseSchema.parse(response.body)).toEqual({
-      data: {
-        ...emptyProfileDraft,
-        displayName: 'Ada',
-        onboardingStep: 'BIRTHDAY',
-      },
-      requestId,
-    });
-    expect(JSON.stringify(response.body)).not.toContain('user_private_clerk_subject');
+    expect(findOrCreateCurrentUser).toHaveBeenCalledWith(clerkSubject);
+    expect(saveProfileDisplayName).toHaveBeenCalledWith(userId, 'Ada');
+    expect(profileResponseSchema.parse(response.body)).toEqual({ data: saved, requestId });
+    expect(JSON.stringify(response.body)).not.toContain(clerkSubject);
   });
 
   it('rejects a birthday that is under 18 using the server clock', async () => {
     const saveProfileBirthDate = vi.fn();
     const response = await request(
-      createTestApp({
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileBirthDate,
-      }),
+      createTestApp({ resolveClerkSubject: () => clerkSubject, saveProfileBirthDate }),
     )
       .patch('/v1/users/me/profile')
       .send({ birthDate: '2008-10-05' })
@@ -294,105 +235,39 @@ describe('API application', () => {
   });
 
   it('persists a calendar birthday and advances onboarding to identity', async () => {
-    const findOrCreateCurrentUser = vi.fn().mockResolvedValue({
-      id: '729438da-99b3-4d3d-b566-bfe94401829b',
-      onboardingStep: 'BIRTHDAY',
-      onboardingStatus: 'IN_PROGRESS',
-    });
-    const saveProfileBirthDate = vi.fn().mockResolvedValue({
-      ...emptyProfileDraft,
-      birthDate: '2000-02-29',
-      displayName: 'Ada',
-    });
+    const saved = { ...emptyProfileDraft, birthDate: '2000-02-29', displayName: 'Ada' };
+    const saveProfileBirthDate = vi.fn().mockResolvedValue(saved);
 
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser,
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileBirthDate,
-      }),
-    )
+    const response = await request(createMemberApp('BIRTHDAY', { saveProfileBirthDate }))
       .patch('/v1/users/me/profile')
       .send({ birthDate: '2000-02-29' })
       .expect(200);
 
-    expect(saveProfileBirthDate).toHaveBeenCalledWith(
-      '729438da-99b3-4d3d-b566-bfe94401829b',
-      '2000-02-29',
-    );
-    expect(profileResponseSchema.parse(response.body)).toEqual({
-      data: {
-        ...emptyProfileDraft,
-        birthDate: '2000-02-29',
-        displayName: 'Ada',
-      },
-      requestId,
-    });
+    expect(saveProfileBirthDate).toHaveBeenCalledWith(userId, '2000-02-29');
+    expect(profileResponseSchema.parse(response.body)).toEqual({ data: saved, requestId });
   });
 
   it('persists identity and pronoun visibility before advancing to preferences', async () => {
     const saveProfileIdentity = vi.fn().mockResolvedValue({
       ...emptyProfileDraft,
-      arePronounsVisible: true,
-      genderIdentity: 'Non-binary',
-      isGenderVisible: false,
+      ...identity,
       onboardingStep: 'PREFERENCES',
-      pronouns: 'they/them',
     });
 
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-          id: '729438da-99b3-4d3d-b566-bfe94401829b',
-          onboardingStep: 'IDENTITY',
-          onboardingStatus: 'IN_PROGRESS',
-        }),
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileIdentity,
-      }),
-    )
+    const response = await request(createMemberApp('IDENTITY', { saveProfileIdentity }))
       .patch('/v1/users/me/profile')
-      .send({
-        identity: {
-          arePronounsVisible: true,
-          genderIdentity: 'Non-binary',
-          isGenderVisible: false,
-          pronouns: 'they/them',
-        },
-      })
+      .send({ identity })
       .expect(200);
 
-    expect(saveProfileIdentity).toHaveBeenCalledWith('729438da-99b3-4d3d-b566-bfe94401829b', {
-      arePronounsVisible: true,
-      genderIdentity: 'Non-binary',
-      isGenderVisible: false,
-      pronouns: 'they/them',
-    });
+    expect(saveProfileIdentity).toHaveBeenCalledWith(userId, identity);
     expect(profileResponseSchema.parse(response.body).data.onboardingStep).toBe('PREFERENCES');
   });
 
   it('rejects a profile section when an earlier checkpoint is incomplete', async () => {
     const saveProfileIdentity = vi.fn();
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-          id: '729438da-99b3-4d3d-b566-bfe94401829b',
-          onboardingStep: 'BIRTHDAY',
-          onboardingStatus: 'IN_PROGRESS',
-        }),
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileIdentity,
-      }),
-    )
+    const response = await request(createMemberApp('BIRTHDAY', { saveProfileIdentity }))
       .patch('/v1/users/me/profile')
-      .send({
-        identity: {
-          arePronounsVisible: true,
-          genderIdentity: 'Non-binary',
-          isGenderVisible: true,
-          pronouns: 'they/them',
-        },
-      })
+      .send({ identity })
       .expect(409);
 
     expect(apiErrorResponseSchema.parse(response.body)).toEqual({
@@ -406,55 +281,31 @@ describe('API application', () => {
   });
 
   it('persists dating preferences before advancing to location', async () => {
-    const saveProfilePreferences = vi.fn().mockResolvedValue({
-      ...emptyProfileDraft,
+    const preferences = {
       interestedIn: ['WOMEN', 'NON_BINARY_PEOPLE'],
-      onboardingStep: 'LOCATION',
       relationshipIntent: 'LONG_TERM',
-    });
+    };
+    const saveProfilePreferences = vi
+      .fn()
+      .mockResolvedValue({ ...emptyProfileDraft, ...preferences, onboardingStep: 'LOCATION' });
 
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-          id: '729438da-99b3-4d3d-b566-bfe94401829b',
-          onboardingStep: 'PREFERENCES',
-          onboardingStatus: 'IN_PROGRESS',
-        }),
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfilePreferences,
-      }),
-    )
+    const response = await request(createMemberApp('PREFERENCES', { saveProfilePreferences }))
       .patch('/v1/users/me/profile')
-      .send({
-        preferences: {
-          interestedIn: ['WOMEN', 'NON_BINARY_PEOPLE'],
-          relationshipIntent: 'LONG_TERM',
-        },
-      })
+      .send({ preferences })
       .expect(200);
 
     expect(profileResponseSchema.parse(response.body).data.onboardingStep).toBe('LOCATION');
   });
 
   it('persists exact location without returning coordinates', async () => {
-    const saveProfileLocation = vi.fn().mockResolvedValue({
-      ...emptyProfileDraft,
+    const saved = {
       hasLocation: true,
       locationLabel: 'Mumbai, Maharashtra',
       onboardingStep: 'DETAILS',
-    });
+    };
+    const saveProfileLocation = vi.fn().mockResolvedValue({ ...emptyProfileDraft, ...saved });
 
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-          id: '729438da-99b3-4d3d-b566-bfe94401829b',
-          onboardingStep: 'LOCATION',
-          onboardingStatus: 'IN_PROGRESS',
-        }),
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileLocation,
-      }),
-    )
+    const response = await request(createMemberApp('LOCATION', { saveProfileLocation }))
       .patch('/v1/users/me/profile')
       .send({
         location: {
@@ -467,33 +318,17 @@ describe('API application', () => {
       })
       .expect(200);
 
-    expect(profileResponseSchema.parse(response.body).data).toMatchObject({
-      hasLocation: true,
-      locationLabel: 'Mumbai, Maharashtra',
-      onboardingStep: 'DETAILS',
-    });
+    expect(profileResponseSchema.parse(response.body).data).toMatchObject(saved);
     expect(JSON.stringify(response.body)).not.toContain('19.076');
     expect(JSON.stringify(response.body)).not.toContain('72.8777');
   });
 
   it('persists canonical height before advancing to photos', async () => {
-    const saveProfileHeight = vi.fn().mockResolvedValue({
-      ...emptyProfileDraft,
-      heightCm: 173,
-      onboardingStep: 'PHOTOS',
-    });
+    const saveProfileHeight = vi
+      .fn()
+      .mockResolvedValue({ ...emptyProfileDraft, heightCm: 173, onboardingStep: 'PHOTOS' });
 
-    const response = await request(
-      createTestApp({
-        findOrCreateCurrentUser: vi.fn().mockResolvedValue({
-          id: '729438da-99b3-4d3d-b566-bfe94401829b',
-          onboardingStep: 'DETAILS',
-          onboardingStatus: 'IN_PROGRESS',
-        }),
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-        saveProfileHeight,
-      }),
-    )
+    const response = await request(createMemberApp('DETAILS', { saveProfileHeight }))
       .patch('/v1/users/me/profile')
       .send({ height: { centimeters: 173, isVisible: true } })
       .expect(200);

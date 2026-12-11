@@ -1,12 +1,11 @@
 import {
   profilePromptAnswerSchema,
   type OnboardingStep,
-  type ProfilePromptAnswer,
   type ProfilePromptAnswerInput,
 } from '@pro-date/contracts';
 import type { ProfilePromptAnswerRecord } from '@pro-date/database';
 
-export interface ProfilePromptRepository {
+interface ProfilePromptRepository {
   complete: (
     userId: string,
     prompts: ProfilePromptAnswerInput[],
@@ -14,29 +13,20 @@ export interface ProfilePromptRepository {
   list: (userId: string) => Promise<ProfilePromptAnswerRecord[]>;
 }
 
-export interface ProfilePromptService {
-  complete: (
-    userId: string,
-    prompts: ProfilePromptAnswerInput[],
-  ) => Promise<{ answers: ProfilePromptAnswer[]; onboardingStep: OnboardingStep }>;
-  list: (userId: string) => Promise<ProfilePromptAnswer[]>;
-}
+const parseAnswers = (records: ProfilePromptAnswerRecord[]) =>
+  records.map((record) => profilePromptAnswerSchema.parse(record));
 
-function parseAnswers(records: ProfilePromptAnswerRecord[]): ProfilePromptAnswer[] {
-  return records.map((record) => profilePromptAnswerSchema.parse(record));
-}
-
-export function createProfilePromptService(
-  repository: ProfilePromptRepository,
-): ProfilePromptService {
+export function createProfilePromptService(repository: ProfilePromptRepository) {
   return {
-    async complete(userId, prompts) {
+    async complete(userId: string, prompts: ProfilePromptAnswerInput[]) {
       const result = await repository.complete(userId, prompts);
 
       return { answers: parseAnswers(result.answers), onboardingStep: result.onboardingStep };
     },
-    async list(userId) {
+    async list(userId: string) {
       return parseAnswers(await repository.list(userId));
     },
   };
 }
+
+export type ProfilePromptService = ReturnType<typeof createProfilePromptService>;

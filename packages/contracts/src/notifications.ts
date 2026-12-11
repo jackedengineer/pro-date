@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { dataResponse } from './response';
+
 const deviceOperation = {
   bindingSecret: z.string().regex(/^[a-f0-9]{64}$/),
   expectedVersion: z.number().int().min(0).max(2147483646),
@@ -44,14 +46,8 @@ export const conversationNotificationSchema = z.object({
   revision: z.number().int().nonnegative(),
   ...capabilities,
 });
-export const notificationSettingsResponseSchema = z.object({
-  data: notificationSettingsSchema,
-  requestId: z.uuid(),
-});
-export const conversationNotificationResponseSchema = z.object({
-  data: conversationNotificationSchema,
-  requestId: z.uuid(),
-});
+export const notificationSettingsResponseSchema = dataResponse(notificationSettingsSchema);
+export const conversationNotificationResponseSchema = dataResponse(conversationNotificationSchema);
 // Never route an arbitrary URL or display private text supplied by push data.
 // Deliberately strict, unlike other server payloads: an unexpected key marks an untrusted push,
 // and the explicit `version` literal (not additive keys) is how this payload evolves.
@@ -62,6 +58,4 @@ export const chatNotificationPayloadSchema = z.strictObject({
   messageId: z.uuid(),
   recipientId: z.uuid(),
 });
-export type NotificationSettings = z.infer<typeof notificationSettingsSchema>;
-export type ConversationNotification = z.infer<typeof conversationNotificationSchema>;
 export type ChatNotificationPayload = z.infer<typeof chatNotificationPayloadSchema>;

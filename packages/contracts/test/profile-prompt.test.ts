@@ -5,24 +5,7 @@ import {
   PROFILE_PROMPT_CATALOGUE,
   profilePromptAnswerInputSchema,
 } from '../src/profile-prompt';
-
-const validPrompts = [
-  {
-    answer: 'I build tiny tools that make creative work feel lighter.',
-    position: 0,
-    promptId: 'weekend_build',
-  },
-  {
-    answer: 'Coffee, a long walk, and one wildly specific playlist.',
-    position: 1,
-    promptId: 'debug_bad_day',
-  },
-  {
-    answer: 'Curious questions, kind reviews, and excellent snack choices.',
-    position: 2,
-    promptId: 'merge_criteria',
-  },
-] as const;
+import { prompts } from './fixtures';
 
 describe('profile prompt contracts', () => {
   it('ships a focused catalogue of twenty distinct conversation starters', () => {
@@ -41,7 +24,7 @@ describe('profile prompt contracts', () => {
         promptId: 'debug_bad_day',
       }).success,
     ).toBe(false);
-    expect(profilePromptAnswerInputSchema.parse(validPrompts[0])).toEqual(validPrompts[0]);
+    expect(profilePromptAnswerInputSchema.parse(prompts[0])).toEqual(prompts[0]);
   });
 
   it('accepts a clear five-word sentence even when it is under thirty characters', () => {
@@ -67,25 +50,15 @@ describe('profile prompt contracts', () => {
   });
 
   it('requires exactly three unique prompts in a unique order', () => {
-    expect(completeProfilePromptsRequestSchema.parse({ prompts: validPrompts })).toEqual({
-      prompts: validPrompts,
-    });
-    expect(
-      completeProfilePromptsRequestSchema.safeParse({ prompts: validPrompts.slice(0, 2) }).success,
-    ).toBe(false);
-    expect(
-      completeProfilePromptsRequestSchema.safeParse({
-        prompts: [
-          validPrompts[0],
-          { ...validPrompts[1], promptId: 'weekend_build' },
-          validPrompts[2],
-        ],
-      }).success,
-    ).toBe(false);
-    expect(
-      completeProfilePromptsRequestSchema.safeParse({
-        prompts: [validPrompts[0], { ...validPrompts[1], position: 0 }, validPrompts[2]],
-      }).success,
-    ).toBe(false);
+    const [first, second, third] = prompts;
+    expect(completeProfilePromptsRequestSchema.parse({ prompts })).toEqual({ prompts });
+    for (const invalid of [
+      [first, second],
+      [first, { ...second, promptId: 'weekend_build' }, third],
+      [first, { ...second, position: 0 }, third],
+    ])
+      expect(completeProfilePromptsRequestSchema.safeParse({ prompts: invalid }).success).toBe(
+        false,
+      );
   });
 });

@@ -1,19 +1,10 @@
 import { accountDeletionResponseSchema, apiErrorResponseSchema } from '@pro-date/contracts';
-import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createApiApp, type ApiAppOptions } from '../src/app.js';
+import { clerkSubject, createTestApp } from './app-support.js';
 
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
-
-function createTestApp(options: ApiAppOptions = {}) {
-  return createApiApp({
-    logger: pino({ level: 'silent' }),
-    requestId: () => requestId,
-    ...options,
-  });
-}
+const resolveClerkSubject = () => clerkSubject;
 
 describe('DELETE /v1/users/me', () => {
   it('requires a signed-in member', async () => {
@@ -27,28 +18,21 @@ describe('DELETE /v1/users/me', () => {
   });
 
   it("deletes the caller's own account and reports the outcome", async () => {
-    const deleteAccount = vi.fn().mockResolvedValue({ deleted: true, signInRemoved: true });
+    const outcome = { deleted: true, signInRemoved: true };
+    const deleteAccount = vi.fn().mockResolvedValue(outcome);
     const response = await request(
-      createTestApp({
-        accountDeletionService: { deleteAccount },
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-      }),
+      createTestApp({ accountDeletionService: { deleteAccount }, resolveClerkSubject }),
     )
       .delete('/v1/users/me')
       .expect(200);
 
-    expect(accountDeletionResponseSchema.parse(response.body).data).toEqual({
-      deleted: true,
-      signInRemoved: true,
-    });
+    expect(accountDeletionResponseSchema.parse(response.body).data).toEqual(outcome);
     // The subject comes from the verified session, never from the request.
-    expect(deleteAccount).toHaveBeenCalledWith('user_private_clerk_subject');
+    expect(deleteAccount).toHaveBeenCalledWith(clerkSubject);
   });
 
   it('says so when deletion is not configured, instead of pretending', async () => {
-    const response = await request(
-      createTestApp({ resolveClerkSubject: () => 'user_private_clerk_subject' }),
-    )
+    const response = await request(createTestApp({ resolveClerkSubject }))
       .delete('/v1/users/me')
       .expect(503);
 
@@ -58,13 +42,9 @@ describe('DELETE /v1/users/me', () => {
   });
 
   it('fails without a partial success when the data could not be deleted', async () => {
+    const deleteAccount = vi.fn().mockRejectedValue(new Error('database down'));
     const response = await request(
-      createTestApp({
-        accountDeletionService: {
-          deleteAccount: vi.fn().mockRejectedValue(new Error('database down')),
-        },
-        resolveClerkSubject: () => 'user_private_clerk_subject',
-      }),
+      createTestApp({ accountDeletionService: { deleteAccount }, resolveClerkSubject }),
     )
       .delete('/v1/users/me')
       .expect(500);

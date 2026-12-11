@@ -1,13 +1,4 @@
-export interface AdmissionLimits {
-  peerBurst: number;
-  peerRate: number;
-  maxPeers: number;
-  peerIdleMs: number;
-  maxVerifications: number;
-  maxAccountSockets: number;
-  maxSockets: number;
-}
-export const defaultAdmissionLimits: AdmissionLimits = {
+const defaultAdmissionLimits = {
   peerBurst: 60,
   peerRate: 2,
   maxPeers: 10_000,
@@ -16,6 +7,7 @@ export const defaultAdmissionLimits: AdmissionLimits = {
   maxAccountSockets: 4,
   maxSockets: 1000,
 };
+export type AdmissionLimits = typeof defaultAdmissionLimits;
 type Rejection = { code: 'RATE_LIMITED' | 'SERVER_BUSY'; retryAfterMs: number };
 
 // Process-local budgets, not a proxy-aware public-IP limiter. Never use forwarded input.

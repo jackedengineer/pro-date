@@ -1,14 +1,11 @@
-import pino from 'pino';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { DiscoveryError } from '@pro-date/database';
 import { apiErrorResponseSchema } from '@pro-date/contracts';
-import { createApiApp } from '../src/app.js';
 import type { DiscoveryService } from '../src/discovery/discovery-service.js';
+import { createMemberApp, createTestApp, requestId, userId as viewerId } from './app-support.js';
 
-const viewerId = '729438da-99b3-4d3d-b566-bfe94401829b';
 const otherId = '10000000-0000-4000-8000-000000000001';
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
 function service(): DiscoveryService {
   return {
     browse: vi.fn().mockResolvedValue({ data: [], nextCursor: null }),
@@ -21,30 +18,14 @@ function service(): DiscoveryService {
     report: vi.fn(),
   };
 }
-function app(
-  discoveryService = service(),
-  status: 'COMPLETE' | 'IN_PROGRESS' = 'COMPLETE',
-  authenticated = true,
-) {
-  return createApiApp({
-    logger: pino({ level: 'silent' }),
-    requestId: () => requestId,
-    discoveryService,
-    resolveClerkSubject: () => (authenticated ? 'user_clerk_test' : null),
-    findOrCreateCurrentUser: () =>
-      Promise.resolve({
-        id: viewerId,
-        onboardingStatus: status,
-        onboardingStep: status === 'COMPLETE' ? 'COMPLETE' : 'REVIEW',
-      }),
-  });
-}
+const app = (discoveryService: DiscoveryService) =>
+  createMemberApp('COMPLETE', { discoveryService });
 describe('discovery and engagement routes', () => {
   it('requires authentication and completed onboarding', async () => {
-    await request(app(service(), 'COMPLETE', false))
-      .get('/v1/discovery')
-      .expect(401);
-    await request(app(service(), 'IN_PROGRESS')).get('/v1/discovery').expect(409);
+    const discoveryService = service();
+    const signedOut = createTestApp({ discoveryService });
+    await request(signedOut).get('/v1/discovery').expect(401);
+    await request(createMemberApp('REVIEW', { discoveryService })).get('/v1/discovery').expect(409);
   });
   it('validates filters and resolves the viewer from the authenticated session', async () => {
     const actions = service();
@@ -89,25 +70,16 @@ describe('discovery and engagement routes', () => {
   });
   it('validates responses and persists report-and-block through the authenticated viewer', async () => {
     const actions = service();
-    vi.mocked(actions.respond).mockResolvedValue({
-      id: otherId,
-      status: 'MERGED',
-      matchId: otherId,
-    });
+    const receipt = { id: otherId, status: 'MERGED', matchId: otherId } as const;
+    vi.mocked(actions.respond).mockResolvedValue(receipt);
     await request(app(actions))
       .put(`/v1/pull-requests/${otherId}/response`)
       .send({ decision: 'MERGED' })
       .expect(200);
     expect(actions.respond).toHaveBeenCalledWith(viewerId, otherId, 'MERGED');
-    await request(app(actions))
-      .put('/v1/reports')
-      .send({ userId: otherId, reason: 'HARASSMENT' })
-      .expect(200);
-    expect(actions.report).toHaveBeenCalledWith(viewerId, {
-      userId: otherId,
-      reason: 'HARASSMENT',
-      details: '',
-    });
+    const report = { userId: otherId, reason: 'HARASSMENT' };
+    await request(app(actions)).put('/v1/reports').send(report).expect(200);
+    expect(actions.report).toHaveBeenCalledWith(viewerId, { ...report, details: '' });
     await request(app(actions)).put('/v1/blocks').send({ userId: otherId }).expect(200);
     expect(actions.block).toHaveBeenCalledWith(viewerId, otherId);
   });

@@ -1,7 +1,7 @@
 import { chatNotificationPayloadSchema, type ChatNotificationPayload } from '@pro-date/contracts';
 import { z } from 'zod';
 
-export type PushErrorCode =
+type PushErrorCode =
   | 'INVALID_DEVICE'
   | 'PAYLOAD'
   | 'CONFIGURATION'
@@ -9,12 +9,12 @@ export type PushErrorCode =
   | 'PROVIDER'
   | 'INVALID_RESPONSE'
   | 'NETWORK';
-export type PushResult =
+type PushResult =
   | { kind: 'ACCEPTED'; ticketId: string }
   | { kind: 'RETRYABLE' | 'UNKNOWN' | 'FAILED'; code: PushErrorCode; retryAfterMs?: number };
-export type ReceiptResult =
+type ReceiptResult =
   { kind: 'OK' | 'PENDING' } | { kind: 'ERROR' | 'RETRYABLE'; code: PushErrorCode };
-export interface PushDelivery {
+interface PushDelivery {
   token: string;
   payload: ChatNotificationPayload;
   ttl: number;
@@ -23,23 +23,16 @@ const itemSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('ok'), id: z.string().min(1).max(128).optional() }),
   z.object({ status: z.literal('error'), details: z.object({ error: z.string() }).optional() }),
 ]);
-const errorCode = (error: string | undefined): PushErrorCode => {
-  switch (error) {
-    case 'DeviceNotRegistered':
-      return 'INVALID_DEVICE';
-    case 'MessageTooBig':
-      return 'PAYLOAD';
-    case 'InvalidCredentials':
-    case 'MismatchSenderId':
-    case 'UNAUTHORIZED':
-      return 'CONFIGURATION';
-    case 'MessageRateExceeded':
-    case 'TOO_MANY_REQUESTS':
-      return 'THROTTLED';
-    default:
-      return 'PROVIDER';
-  }
-};
+const errorCodes = new Map<string | undefined, PushErrorCode>([
+  ['DeviceNotRegistered', 'INVALID_DEVICE'],
+  ['MessageTooBig', 'PAYLOAD'],
+  ['InvalidCredentials', 'CONFIGURATION'],
+  ['MismatchSenderId', 'CONFIGURATION'],
+  ['UNAUTHORIZED', 'CONFIGURATION'],
+  ['MessageRateExceeded', 'THROTTLED'],
+  ['TOO_MANY_REQUESTS', 'THROTTLED'],
+]);
+const errorCode = (error: string | undefined) => errorCodes.get(error) ?? 'PROVIDER';
 const failure = (code: PushErrorCode): PushResult => ({
   kind: code === 'PROVIDER' || code === 'THROTTLED' ? 'RETRYABLE' : 'FAILED',
   code,

@@ -5,14 +5,7 @@ export const CONTAINER_PORT = 8080;
 export const CLIENT_IP_HEADER = 'x-merge-client-ip';
 
 const instanceTypes = ['lite', 'standard-1', 'standard-2', 'standard-3', 'standard-4'] as const;
-export type InstanceType = (typeof instanceTypes)[number];
-export type ContainerMode = 'on-demand' | 'always-on';
-
-export interface ContainerSettings {
-  mode: ContainerMode;
-  instance: InstanceType;
-  idleMs: number;
-}
+type InstanceType = (typeof instanceTypes)[number];
 
 export interface GatewayEnv {
   CONTAINER_MODE: string;
@@ -33,7 +26,7 @@ export interface GatewayEnv {
 }
 
 /** Fails closed on a misconfigured deploy instead of starting an unintended instance size. */
-export function readContainerSettings(env: GatewayEnv): ContainerSettings {
+export function readContainerSettings(env: GatewayEnv) {
   const mode = env.CONTAINER_MODE;
   if (mode !== 'on-demand' && mode !== 'always-on')
     throw new Error('CONTAINER_MODE must be on-demand or always-on.');
