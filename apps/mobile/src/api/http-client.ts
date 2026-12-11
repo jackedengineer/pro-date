@@ -1,6 +1,6 @@
 import { apiErrorResponseSchema } from '@pro-date/contracts';
 import type { z } from 'zod';
-import type { GetSessionToken } from './current-user';
+import type { GetSessionToken } from './request';
 
 export class ApiRequestError extends Error {
   constructor(

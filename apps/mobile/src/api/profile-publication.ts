@@ -1,61 +1,21 @@
-import {
-  apiErrorResponseSchema,
-  profileReviewResponseSchema,
-  type ProfileReview,
-} from '@pro-date/contracts';
+import { profileReviewResponseSchema, type ProfileReview } from '@pro-date/contracts';
 
-import type { GetSessionToken } from './current-user';
-
-interface ProfilePublicationApiOptions {
-  apiBaseUrl: string;
-  fetchImplementation?: typeof fetch;
-  getToken: GetSessionToken;
-}
-
-async function readJsonResponse(response: Response): Promise<unknown> {
-  try {
-    return (await response.json()) as unknown;
-  } catch {
-    return null;
-  }
-}
+import { requestApi, type ApiOptions } from './request';
 
 async function requestProfileReview(
-  path: 'profile-review' | 'profile-publication',
+  options: ApiOptions,
+  path: string,
   method: 'GET' | 'PUT',
-  { apiBaseUrl, fetchImplementation = fetch, getToken }: ProfilePublicationApiOptions,
 ): Promise<ProfileReview> {
-  const token = await getToken();
-
-  if (token === null) throw new Error('Your session expired. Sign in again.');
-
-  const response = await fetchImplementation(`${apiBaseUrl}/v1/users/me/${path}`, {
-    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  const reply = await requestApi(options, path, profileReviewResponseSchema, {
     method,
+    failure: 'Couldn’t prepare your profile review. Try again.',
+    unexpected: 'The server returned an unexpected profile response.',
   });
-  const responseBody = await readJsonResponse(response);
-
-  if (!response.ok) {
-    const parsed = apiErrorResponseSchema.safeParse(responseBody);
-
-    throw new Error(
-      parsed.success
-        ? parsed.data.error.message
-        : 'Couldn’t prepare your profile review. Try again.',
-    );
-  }
-
-  const parsed = profileReviewResponseSchema.safeParse(responseBody);
-
-  if (!parsed.success) throw new Error('The server returned an unexpected profile response.');
-
-  return parsed.data.data;
+  return reply.data;
 }
 
-export function loadProfileReview(options: ProfilePublicationApiOptions): Promise<ProfileReview> {
-  return requestProfileReview('profile-review', 'GET', options);
-}
-
-export function publishProfile(options: ProfilePublicationApiOptions): Promise<ProfileReview> {
-  return requestProfileReview('profile-publication', 'PUT', options);
-}
+export const loadProfileReview = (options: ApiOptions) =>
+  requestProfileReview(options, 'users/me/profile-review', 'GET');
+export const publishProfile = (options: ApiOptions) =>
+  requestProfileReview(options, 'users/me/profile-publication', 'PUT');

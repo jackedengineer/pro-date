@@ -1,5 +1,4 @@
 import {
-  apiErrorResponseSchema,
   completeProfilePhotosRequestSchema,
   profilePhotoListResponseSchema,
   profilePhotoUploadIntentResponseSchema,
@@ -9,7 +8,7 @@ import {
 import { File } from 'expo-file-system';
 import { z } from 'zod';
 
-import type { GetSessionToken } from './current-user';
+import { fetchJson, requestApi, type ApiOptions } from './request';
 
 export interface LocalProfilePhoto {
   height: number;
@@ -18,25 +17,11 @@ export interface LocalProfilePhoto {
   width: number;
 }
 
-interface ProfilePhotoApiOptions {
-  apiBaseUrl: string;
-  fetchImplementation?: typeof fetch;
-  getToken: GetSessionToken;
-}
-
-interface AddProfilePhotoOptions extends ProfilePhotoApiOptions {
+interface AddProfilePhotoOptions extends ApiOptions {
   fileFactory?: (uri: string) => Blob;
   formDataFactory?: () => FormData;
   photo: LocalProfilePhoto;
   position: number;
-}
-
-interface CompleteProfilePhotosOptions extends ProfilePhotoApiOptions {
-  photoIds: string[];
-}
-
-interface DeleteProfilePhotoOptions extends ProfilePhotoApiOptions {
-  photoId: string;
 }
 
 export interface CompletedProfilePhotos {
@@ -58,136 +43,50 @@ const cloudinaryErrorResponseSchema = z.object({
 });
 
 /** API calls are small JSON exchanges; the photo itself gets longer on slow networks. */
-export const PHOTO_API_TIMEOUT_MS = 20_000;
+const PHOTO_API_TIMEOUT_MS = 20_000;
 export const PHOTO_UPLOAD_TIMEOUT_MS = 120_000;
-const TIMEOUT_MESSAGE = 'That took too long. Check your connection and try again.';
 
-async function readJsonResponse(response: Response): Promise<unknown> {
-  try {
-    return (await response.json()) as unknown;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Sends one request and reads its JSON body under a deadline. A request on a stalled network
- * would otherwise never settle, leaving the photo grid locked on its spinner.
- */
-async function timedJsonRequest(
-  fetchImplementation: typeof fetch,
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<{ body: unknown; response: Response }> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(TIMEOUT_MESSAGE));
-      controller.abort();
-    }, timeoutMs);
-  });
-  const exchange = async () => {
-    const response = await fetchImplementation(url, { ...init, signal: controller.signal });
-    return { body: await readJsonResponse(response), response };
-  };
-  try {
-    return await Promise.race([exchange(), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function getRequiredToken(getToken: GetSessionToken): Promise<string> {
-  const token = await getToken();
-
-  if (token === null) {
-    throw new Error('Your session expired. Sign in again.');
-  }
-
-  return token;
-}
-
-function throwApiError(responseBody: unknown, fallback: string): never {
-  const apiError = apiErrorResponseSchema.safeParse(responseBody);
-
-  throw new Error(apiError.success ? apiError.data.error.message : fallback);
-}
-
-function parsePhotoList(responseBody: unknown): {
-  onboardingStep: OnboardingStep;
-  photos: ProfilePhoto[];
-} {
-  const parsed = profilePhotoListResponseSchema.safeParse(responseBody);
-
-  if (!parsed.success) {
-    throw new Error('The server returned an unexpected photo response.');
-  }
-
-  return {
-    onboardingStep: parsed.data.onboardingStep,
-    photos: parsed.data.data,
-  };
-}
-
-export async function listProfilePhotos({
-  apiBaseUrl,
-  fetchImplementation = fetch,
-  getToken,
-}: ProfilePhotoApiOptions): Promise<ProfilePhoto[]> {
-  const token = await getRequiredToken(getToken);
-  const { body: responseBody, response } = await timedJsonRequest(
-    fetchImplementation,
-    `${apiBaseUrl}/v1/users/me/profile-photos`,
+async function requestPhotos(
+  options: ApiOptions,
+  details: Pick<Parameters<typeof requestApi>[3], 'body' | 'failure' | 'method'>,
+  path = '',
+): Promise<CompletedProfilePhotos> {
+  const reply = await requestApi(
+    options,
+    `users/me/profile-photos${path}`,
+    profilePhotoListResponseSchema,
     {
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      method: 'GET',
+      ...details,
+      timeoutMs: PHOTO_API_TIMEOUT_MS,
+      unexpected: 'The server returned an unexpected photo response.',
     },
-    PHOTO_API_TIMEOUT_MS,
   );
+  return { onboardingStep: reply.onboardingStep, photos: reply.data };
+}
 
-  if (!response.ok) {
-    throwApiError(responseBody, 'Couldn’t load your photos. Try again.');
-  }
-
-  return parsePhotoList(responseBody).photos;
+export async function listProfilePhotos(options: ApiOptions): Promise<ProfilePhoto[]> {
+  return (await requestPhotos(options, { failure: 'Couldn’t load your photos. Try again.' }))
+    .photos;
 }
 
 export async function addProfilePhoto({
-  apiBaseUrl,
-  fetchImplementation = fetch,
   fileFactory = (uri) => new File(uri),
   formDataFactory = () => new FormData(),
-  getToken,
   photo,
   position,
+  ...options
 }: AddProfilePhotoOptions): Promise<ProfilePhoto[]> {
-  const authorizationHeaders = async () => ({
-    Accept: 'application/json',
-    Authorization: `Bearer ${await getRequiredToken(getToken)}`,
-  });
-  const { body: intentBody, response: intentResponse } = await timedJsonRequest(
-    fetchImplementation,
-    `${apiBaseUrl}/v1/users/me/profile-photo-upload-intents`,
-    { headers: await authorizationHeaders(), method: 'POST' },
-    PHOTO_API_TIMEOUT_MS,
+  const { data: intent } = await requestApi(
+    options,
+    'users/me/profile-photo-upload-intents',
+    profilePhotoUploadIntentResponseSchema,
+    {
+      method: 'POST',
+      failure: 'Couldn’t prepare that photo. Try again.',
+      unexpected: 'The server returned an unexpected upload response.',
+      timeoutMs: PHOTO_API_TIMEOUT_MS,
+    },
   );
-
-  if (!intentResponse.ok) {
-    throwApiError(intentBody, 'Couldn’t prepare that photo. Try again.');
-  }
-
-  const parsedIntent = profilePhotoUploadIntentResponseSchema.safeParse(intentBody);
-
-  if (!parsedIntent.success) {
-    throw new Error('The server returned an unexpected upload response.');
-  }
-
-  const intent = parsedIntent.data.data;
   const formData = formDataFactory();
   formData.append('file', fileFactory(photo.uri), 'profile.jpg');
   formData.append('api_key', intent.apiKey);
@@ -197,113 +96,55 @@ export async function addProfilePhoto({
   formData.append('format', 'jpg');
   formData.append('overwrite', 'false');
 
-  const { body: uploadBody, response: uploadResponse } = await timedJsonRequest(
-    fetchImplementation,
+  const { body, response } = await fetchJson(
+    options.fetchImplementation ?? fetch,
     intent.uploadUrl,
     { body: formData, method: 'POST' },
     PHOTO_UPLOAD_TIMEOUT_MS,
   );
 
-  if (!uploadResponse.ok) {
-    const cloudinaryError = cloudinaryErrorResponseSchema.safeParse(uploadBody);
-
+  if (!response.ok) {
+    const error = cloudinaryErrorResponseSchema.safeParse(body);
     throw new Error(
-      cloudinaryError.success
-        ? cloudinaryError.data.error.message
-        : 'Couldn’t upload that photo. Try again.',
+      error.success ? error.data.error.message : 'Couldn’t upload that photo. Try again.',
     );
   }
-
-  const uploaded = cloudinaryUploadResponseSchema.safeParse(uploadBody);
-
-  if (!uploaded.success || uploaded.data.public_id !== intent.publicId) {
+  const uploaded = cloudinaryUploadResponseSchema.safeParse(body);
+  if (!uploaded.success || uploaded.data.public_id !== intent.publicId)
     throw new Error('The photo host returned an unexpected response.');
-  }
 
-  // A slow upload can outlive the short-lived session token, so ask Clerk again here.
-  const { body: confirmationBody, response: confirmationResponse } = await timedJsonRequest(
-    fetchImplementation,
-    `${apiBaseUrl}/v1/users/me/profile-photos`,
-    {
-      body: JSON.stringify({
-        position,
-        publicId: uploaded.data.public_id,
-        signature: uploaded.data.signature,
-        version: uploaded.data.version,
-      }),
-      headers: {
-        ...(await authorizationHeaders()),
-        'Content-Type': 'application/json',
-      },
-      method: 'POST',
-    },
-    PHOTO_API_TIMEOUT_MS,
-  );
-
-  if (!confirmationResponse.ok) {
-    throwApiError(confirmationBody, 'Couldn’t save that photo. Try again.');
-  }
-
-  return parsePhotoList(confirmationBody).photos;
+  // Each request asks Clerk for its own token: a slow upload can outlive the short-lived first one.
+  const { public_id: publicId, signature, version } = uploaded.data;
+  const saved = await requestPhotos(options, {
+    method: 'POST',
+    body: { position, publicId, signature, version },
+    failure: 'Couldn’t save that photo. Try again.',
+  });
+  return saved.photos;
 }
 
 export async function completeProfilePhotos({
-  apiBaseUrl,
-  fetchImplementation = fetch,
-  getToken,
   photoIds,
-}: CompleteProfilePhotosOptions): Promise<CompletedProfilePhotos> {
+  ...options
+}: ApiOptions & { photoIds: string[] }): Promise<CompletedProfilePhotos> {
   const input = completeProfilePhotosRequestSchema.safeParse({ photoIds });
+  if (!input.success) throw new Error('Add at least four different photos before continuing.');
 
-  if (!input.success) {
-    throw new Error('Add at least four different photos before continuing.');
-  }
-
-  const token = await getRequiredToken(getToken);
-  const { body: responseBody, response } = await timedJsonRequest(
-    fetchImplementation,
-    `${apiBaseUrl}/v1/users/me/profile-photos`,
-    {
-      body: JSON.stringify(input.data),
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      method: 'PUT',
-    },
-    PHOTO_API_TIMEOUT_MS,
-  );
-
-  if (!response.ok) {
-    throwApiError(responseBody, 'Couldn’t save your photo order. Try again.');
-  }
-
-  const result = parsePhotoList(responseBody);
-
-  return { onboardingStep: result.onboardingStep, photos: result.photos };
+  return requestPhotos(options, {
+    method: 'PUT',
+    body: input.data,
+    failure: 'Couldn’t save your photo order. Try again.',
+  });
 }
 
 export async function deleteProfilePhoto({
-  apiBaseUrl,
-  fetchImplementation = fetch,
-  getToken,
   photoId,
-}: DeleteProfilePhotoOptions): Promise<ProfilePhoto[]> {
-  const token = await getRequiredToken(getToken);
-  const { body: responseBody, response } = await timedJsonRequest(
-    fetchImplementation,
-    `${apiBaseUrl}/v1/users/me/profile-photos/${encodeURIComponent(photoId)}`,
-    {
-      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-      method: 'DELETE',
-    },
-    PHOTO_API_TIMEOUT_MS,
+  ...options
+}: ApiOptions & { photoId: string }): Promise<ProfilePhoto[]> {
+  const remaining = await requestPhotos(
+    options,
+    { method: 'DELETE', failure: 'Couldn’t remove that photo. Try again.' },
+    `/${encodeURIComponent(photoId)}`,
   );
-
-  if (!response.ok) {
-    throwApiError(responseBody, 'Couldn’t remove that photo. Try again.');
-  }
-
-  return parsePhotoList(responseBody).photos;
+  return remaining.photos;
 }

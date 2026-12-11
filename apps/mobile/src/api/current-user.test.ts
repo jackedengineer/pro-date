@@ -1,77 +1,38 @@
-import { bootstrapCurrentUser, type GetSessionToken } from './current-user';
+import { reply, requestId, sent, signedIn } from './api-test-support';
+import { bootstrapCurrentUser } from './current-user';
 
-const apiBaseUrl = 'https://api.prodate.example';
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
+const user = {
+  id: '729438da-99b3-4d3d-b566-bfe94401829b',
+  onboardingStep: 'NAME',
+  onboardingStatus: 'NOT_STARTED',
+};
 
 describe('bootstrapCurrentUser', () => {
   it('sends the Clerk session as a bearer token and parses the contract', async () => {
-    const fetchImplementation = jest.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: {
-            id: '729438da-99b3-4d3d-b566-bfe94401829b',
-            onboardingStep: 'NAME',
-            onboardingStatus: 'NOT_STARTED',
-          },
-          requestId,
-        }),
-        { headers: { 'content-type': 'application/json' }, status: 200 },
-      ),
-    );
-    const getToken = jest.fn().mockResolvedValue('session-token') as GetSessionToken;
+    const api = signedIn(reply({ data: user, requestId }));
 
-    await expect(
-      bootstrapCurrentUser({ apiBaseUrl, fetchImplementation, getToken }),
-    ).resolves.toEqual({
-      id: '729438da-99b3-4d3d-b566-bfe94401829b',
-      onboardingStep: 'NAME',
-      onboardingStatus: 'NOT_STARTED',
-    });
-
-    expect(fetchImplementation).toHaveBeenCalledWith(`${apiBaseUrl}/v1/users/me`, {
-      headers: {
-        Accept: 'application/json',
-        Authorization: 'Bearer session-token',
-      },
-      method: 'PUT',
-    });
+    await expect(bootstrapCurrentUser(api)).resolves.toEqual(user);
+    expect(api.fetchImplementation).toHaveBeenCalledWith(...sent('PUT', ''));
   });
 
   it('fails before making a request when no active session token exists', async () => {
-    const fetchImplementation = jest.fn();
-    const getToken = jest.fn().mockResolvedValue(null) as GetSessionToken;
+    const api = { ...signedIn(), getToken: () => Promise.resolve(null) };
 
-    await expect(
-      bootstrapCurrentUser({ apiBaseUrl, fetchImplementation, getToken }),
-    ).rejects.toThrow('Your session expired. Sign in again.');
-    expect(fetchImplementation).not.toHaveBeenCalled();
+    await expect(bootstrapCurrentUser(api)).rejects.toThrow('Your session expired. Sign in again.');
+    expect(api.fetchImplementation).not.toHaveBeenCalled();
   });
 
   it('returns a safe message for an API failure', async () => {
-    const fetchImplementation = jest.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' },
-          requestId,
-        }),
-        { headers: { 'content-type': 'application/json' }, status: 500 },
-      ),
-    );
-    const getToken = jest.fn().mockResolvedValue('session-token') as GetSessionToken;
+    const error = { code: 'INTERNAL_ERROR', message: 'Something went wrong.' };
 
-    await expect(
-      bootstrapCurrentUser({ apiBaseUrl, fetchImplementation, getToken }),
-    ).rejects.toThrow('Something went wrong.');
+    await expect(bootstrapCurrentUser(signedIn(reply({ error, requestId }, 500)))).rejects.toThrow(
+      'Something went wrong.',
+    );
   });
 
   it('rejects a successful response that violates the shared contract', async () => {
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ data: {} }), { status: 200 }));
-    const getToken = jest.fn().mockResolvedValue('session-token') as GetSessionToken;
-
-    await expect(
-      bootstrapCurrentUser({ apiBaseUrl, fetchImplementation, getToken }),
-    ).rejects.toThrow('The server returned an unexpected response.');
+    await expect(bootstrapCurrentUser(signedIn(reply({ data: {} })))).rejects.toThrow(
+      'The server returned an unexpected response.',
+    );
   });
 });

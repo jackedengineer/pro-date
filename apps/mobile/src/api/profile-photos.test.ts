@@ -1,6 +1,6 @@
 import { PROFILE_PHOTO_MAX_BYTES, type ProfilePhoto } from '@pro-date/contracts';
 
-import type { GetSessionToken } from './current-user';
+import { reply, requestId, sent, signedIn } from './api-test-support';
 import {
   addProfilePhoto,
   completeProfilePhotos,
@@ -10,8 +10,6 @@ import {
   type LocalProfilePhoto,
 } from './profile-photos';
 
-const apiBaseUrl = 'https://api.prodate.example';
-const requestId = '59a2c4a6-110e-470e-bcab-c762c18dec45';
 const profilePhoto: ProfilePhoto = {
   deliveryUrl: 'https://res.cloudinary.com/pro-date/image/upload/v1/photo.jpg',
   height: 1200,
@@ -19,104 +17,81 @@ const profilePhoto: ProfilePhoto = {
   position: 0,
   width: 960,
 };
-const localPhoto: LocalProfilePhoto = {
+const photo: LocalProfilePhoto = {
   height: 1200,
   mimeType: 'image/jpeg',
   uri: 'file:///profile.jpg',
   width: 960,
 };
+const publicId =
+  'pro-date/users/729438da-99b3-4d3d-b566-bfe94401829b/profile/31f91663-7e13-4d94-9bfa-683aa92fd09f';
+const uploadUrl = 'https://api.cloudinary.com/v1_1/demo/image/upload';
+const anySignal = expect.any(AbortSignal) as unknown;
 
-function response(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    headers: { 'content-type': 'application/json' },
-    status,
-  });
-}
+const photoList = (data: ProfilePhoto[], onboardingStep = 'PHOTOS') =>
+  reply({ data, onboardingStep, requestId });
+const uploadIntent = () =>
+  reply(
+    {
+      data: {
+        apiKey: 'public-api-key',
+        cloudName: 'demo',
+        maxBytes: PROFILE_PHOTO_MAX_BYTES,
+        publicId,
+        signature: 'a'.repeat(40),
+        timestamp: 1_800_000_000,
+        uploadUrl,
+      },
+      requestId,
+    },
+    201,
+  );
+const uploadProof = { publicId, signature: 'b'.repeat(40), version: 1_800_000_001 };
+const uploaded = () => reply({ ...uploadProof, public_id: publicId });
+const addition = {
+  fileFactory: () => new Blob(['photo'], { type: 'image/jpeg' }),
+  photo,
+  position: 0,
+};
+/** Every photo request also carries the signal its deadline aborts. */
+const sentWithDeadline = (...request: Parameters<typeof sent>): [string, object] => {
+  const [url, init] = sent(...request);
+  return [url, { ...init, signal: anySignal }];
+};
 
 describe('profile photo API', () => {
-  const getToken = jest.fn().mockResolvedValue('session-token') as GetSessionToken;
-  const anySignal = expect.any(AbortSignal) as unknown;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
   it('loads the authenticated profile photo draft', async () => {
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValue(response({ data: [profilePhoto], onboardingStep: 'PHOTOS', requestId }));
+    const api = signedIn(photoList([profilePhoto]));
 
-    await expect(listProfilePhotos({ apiBaseUrl, fetchImplementation, getToken })).resolves.toEqual(
-      [profilePhoto],
+    await expect(listProfilePhotos(api)).resolves.toEqual([profilePhoto]);
+    expect(api.fetchImplementation).toHaveBeenCalledWith(
+      ...sentWithDeadline('GET', '/profile-photos'),
     );
-    expect(fetchImplementation).toHaveBeenCalledWith(`${apiBaseUrl}/v1/users/me/profile-photos`, {
-      headers: {
-        Accept: 'application/json',
-        Authorization: 'Bearer session-token',
-      },
-      method: 'GET',
-      signal: anySignal,
-    });
   });
 
   it('uploads directly with the public intent and confirms the proof with our API', async () => {
-    const uploadUrl = 'https://api.cloudinary.com/v1_1/demo/image/upload';
-    const publicId =
-      'pro-date/users/729438da-99b3-4d3d-b566-bfe94401829b/profile/31f91663-7e13-4d94-9bfa-683aa92fd09f';
-    const intent = {
-      apiKey: 'public-api-key',
-      cloudName: 'demo',
-      maxBytes: PROFILE_PHOTO_MAX_BYTES,
-      publicId,
-      signature: 'a'.repeat(40),
-      timestamp: 1_800_000_000,
-      uploadUrl,
-    };
-    const photoFile = {
-      bytes: jest.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
-      name: 'profile.jpg',
-      type: 'image/jpeg',
-    };
+    const photoFile = { name: 'profile.jpg', type: 'image/jpeg' };
     const appendedFields: [string, unknown, string | undefined][] = [];
     const formData = {
       append: (key: string, value: unknown, fileName?: string) =>
         appendedFields.push([key, value, fileName]),
     };
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValueOnce(response({ data: intent, requestId }, 201))
-      .mockResolvedValueOnce(
-        response({ public_id: publicId, signature: 'b'.repeat(40), version: 1_800_000_001 }),
-      )
-      .mockResolvedValueOnce(
-        response({ data: [profilePhoto], onboardingStep: 'PHOTOS', requestId }, 201),
-      );
+    const api = signedIn(uploadIntent(), uploaded(), photoList([profilePhoto]));
 
     await expect(
       addProfilePhoto({
-        apiBaseUrl,
-        fetchImplementation,
+        ...api,
+        ...addition,
         fileFactory: () => photoFile as unknown as Blob,
         formDataFactory: () => formData as unknown as FormData,
-        getToken,
-        photo: localPhoto,
-        position: 0,
       }),
     ).resolves.toEqual([profilePhoto]);
 
-    expect(fetchImplementation).toHaveBeenNthCalledWith(
+    expect(api.fetchImplementation).toHaveBeenNthCalledWith(
       1,
-      `${apiBaseUrl}/v1/users/me/profile-photo-upload-intents`,
-      {
-        headers: {
-          Accept: 'application/json',
-          Authorization: 'Bearer session-token',
-        },
-        method: 'POST',
-        signal: anySignal,
-      },
+      ...sentWithDeadline('POST', '/profile-photo-upload-intents'),
     );
-    expect(fetchImplementation).toHaveBeenNthCalledWith(2, uploadUrl, {
+    expect(api.fetchImplementation).toHaveBeenNthCalledWith(2, uploadUrl, {
       body: formData,
       method: 'POST',
       signal: anySignal,
@@ -131,161 +106,56 @@ describe('profile photo API', () => {
       ['overwrite', 'false', undefined],
     ]);
     expect(JSON.stringify(appendedFields)).not.toContain('api_secret');
-    expect(fetchImplementation).toHaveBeenNthCalledWith(
+    expect(api.fetchImplementation).toHaveBeenNthCalledWith(
       3,
-      `${apiBaseUrl}/v1/users/me/profile-photos`,
-      {
-        body: JSON.stringify({
-          position: 0,
-          publicId,
-          signature: 'b'.repeat(40),
-          version: 1_800_000_001,
-        }),
-        headers: {
-          Accept: 'application/json',
-          Authorization: 'Bearer session-token',
-          'Content-Type': 'application/json',
-        },
-        method: 'POST',
-        signal: anySignal,
-      },
+      ...sentWithDeadline('POST', '/profile-photos', { position: 0, ...uploadProof }),
     );
   });
 
   it('asks for a fresh session token to confirm a slow upload', async () => {
-    const publicId =
-      'pro-date/users/729438da-99b3-4d3d-b566-bfe94401829b/profile/31f91663-7e13-4d94-9bfa-683aa92fd09f';
-    const rotatingToken = jest
-      .fn()
+    const api = signedIn(uploadIntent(), uploaded(), photoList([profilePhoto]));
+    const getToken = jest
+      .fn<Promise<string>, []>()
       .mockResolvedValueOnce('token-before-upload')
-      .mockResolvedValueOnce('token-after-upload') as GetSessionToken;
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValueOnce(
-        response(
-          {
-            data: {
-              apiKey: 'public-api-key',
-              cloudName: 'demo',
-              maxBytes: PROFILE_PHOTO_MAX_BYTES,
-              publicId,
-              signature: 'a'.repeat(40),
-              timestamp: 1_800_000_000,
-              uploadUrl: 'https://api.cloudinary.com/v1_1/demo/image/upload',
-            },
-            requestId,
-          },
-          201,
-        ),
-      )
-      .mockResolvedValueOnce(
-        response({ public_id: publicId, signature: 'b'.repeat(40), version: 1_800_000_001 }),
-      )
-      .mockResolvedValueOnce(
-        response({ data: [profilePhoto], onboardingStep: 'PHOTOS', requestId }, 201),
-      );
+      .mockResolvedValueOnce('token-after-upload');
 
-    await addProfilePhoto({
-      apiBaseUrl,
-      fetchImplementation,
-      fileFactory: () => new Blob(['photo'], { type: 'image/jpeg' }),
-      getToken: rotatingToken,
-      photo: localPhoto,
-      position: 0,
-    });
+    await addProfilePhoto({ ...api, ...addition, getToken });
 
     const authorization = (call: number) =>
-      (fetchImplementation.mock.calls[call] as [string, RequestInit])[1].headers as Record<
-        string,
-        string
-      >;
-    expect(authorization(0).Authorization).toBe('Bearer token-before-upload');
-    expect(authorization(2).Authorization).toBe('Bearer token-after-upload');
+      (api.fetchImplementation.mock.calls[call] as [string, { headers: Record<string, string> }])[1]
+        .headers.Authorization;
+    expect(authorization(0)).toBe('Bearer token-before-upload');
+    expect(authorization(2)).toBe('Bearer token-after-upload');
   });
 
   it('gives up on a stalled upload so the photo grid unlocks', async () => {
     jest.useFakeTimers();
     try {
       let uploadSignal: AbortSignal | undefined;
-      const fetchImplementation = jest
-        .fn()
-        .mockResolvedValueOnce(
-          response(
-            {
-              data: {
-                apiKey: 'public-api-key',
-                cloudName: 'demo',
-                maxBytes: PROFILE_PHOTO_MAX_BYTES,
-                publicId:
-                  'pro-date/users/729438da-99b3-4d3d-b566-bfe94401829b/profile/31f91663-7e13-4d94-9bfa-683aa92fd09f',
-                signature: 'a'.repeat(40),
-                timestamp: 1_800_000_000,
-                uploadUrl: 'https://api.cloudinary.com/v1_1/demo/image/upload',
-              },
-              requestId,
-            },
-            201,
-          ),
-        )
-        .mockImplementationOnce((_url: string, init: RequestInit) => {
-          uploadSignal = init.signal ?? undefined;
-          return new Promise<Response>(() => {});
-        });
-
-      const upload = addProfilePhoto({
-        apiBaseUrl,
-        fetchImplementation,
-        fileFactory: () => new Blob(['photo'], { type: 'image/jpeg' }),
-        getToken,
-        photo: localPhoto,
-        position: 0,
+      const api = signedIn(uploadIntent());
+      api.fetchImplementation.mockImplementationOnce((_url: string, init: RequestInit) => {
+        uploadSignal = init.signal ?? undefined;
+        return new Promise<Response>(() => {});
       });
-      const outcome = expect(upload).rejects.toThrow('That took too long');
+
+      const outcome = expect(addProfilePhoto({ ...api, ...addition })).rejects.toThrow(
+        'That took too long',
+      );
       await jest.advanceTimersByTimeAsync(PHOTO_UPLOAD_TIMEOUT_MS);
 
       await outcome;
       expect(uploadSignal?.aborted).toBe(true);
-      expect(fetchImplementation).toHaveBeenCalledTimes(2);
+      expect(api.fetchImplementation).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
     }
   });
 
   it('surfaces the provider error without sending an invalid confirmation', async () => {
-    const uploadUrl = 'https://api.cloudinary.com/v1_1/demo/image/upload';
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValueOnce(
-        response(
-          {
-            data: {
-              apiKey: 'public-api-key',
-              cloudName: 'demo',
-              maxBytes: PROFILE_PHOTO_MAX_BYTES,
-              publicId:
-                'pro-date/users/729438da-99b3-4d3d-b566-bfe94401829b/profile/31f91663-7e13-4d94-9bfa-683aa92fd09f',
-              signature: 'a'.repeat(40),
-              timestamp: 1_800_000_000,
-              uploadUrl,
-            },
-            requestId,
-          },
-          201,
-        ),
-      )
-      .mockResolvedValueOnce(response({ error: { message: 'Upload rejected.' } }, 400));
+    const api = signedIn(uploadIntent(), reply({ error: { message: 'Upload rejected.' } }, 400));
 
-    await expect(
-      addProfilePhoto({
-        apiBaseUrl,
-        fetchImplementation,
-        fileFactory: () => new Blob(['photo'], { type: 'image/jpeg' }),
-        getToken,
-        photo: localPhoto,
-        position: 0,
-      }),
-    ).rejects.toThrow('Upload rejected.');
-    expect(fetchImplementation).toHaveBeenCalledTimes(2);
+    await expect(addProfilePhoto({ ...api, ...addition })).rejects.toThrow('Upload rejected.');
+    expect(api.fetchImplementation).toHaveBeenCalledTimes(2);
   });
 
   it('sends the chosen order and returns the next onboarding checkpoint', async () => {
@@ -295,64 +165,31 @@ describe('profile photo API', () => {
       '9e303c3d-30d5-4e07-b918-2f3fbf5935db',
       'd55d404d-d27e-431f-b708-b0274ea9b1ed',
     ];
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValue(response({ data: [profilePhoto], onboardingStep: 'PROMPTS', requestId }));
+    const api = signedIn(photoList([profilePhoto], 'PROMPTS'));
 
-    await expect(
-      completeProfilePhotos({ apiBaseUrl, fetchImplementation, getToken, photoIds }),
-    ).resolves.toEqual({ onboardingStep: 'PROMPTS', photos: [profilePhoto] });
-    expect(fetchImplementation).toHaveBeenCalledWith(`${apiBaseUrl}/v1/users/me/profile-photos`, {
-      body: JSON.stringify({ photoIds }),
-      headers: {
-        Accept: 'application/json',
-        Authorization: 'Bearer session-token',
-        'Content-Type': 'application/json',
-      },
-      method: 'PUT',
-      signal: anySignal,
+    await expect(completeProfilePhotos({ ...api, photoIds })).resolves.toEqual({
+      onboardingStep: 'PROMPTS',
+      photos: [profilePhoto],
     });
+    expect(api.fetchImplementation).toHaveBeenCalledWith(
+      ...sentWithDeadline('PUT', '/profile-photos', { photoIds }),
+    );
   });
 
   it('deletes an authenticated photo and returns the compacted collection', async () => {
-    const fetchImplementation = jest
-      .fn()
-      .mockResolvedValue(response({ data: [], onboardingStep: 'PHOTOS', requestId }));
+    const api = signedIn(photoList([]));
 
-    await expect(
-      deleteProfilePhoto({
-        apiBaseUrl,
-        fetchImplementation,
-        getToken,
-        photoId: profilePhoto.id,
-      }),
-    ).resolves.toEqual([]);
-    expect(fetchImplementation).toHaveBeenCalledWith(
-      `${apiBaseUrl}/v1/users/me/profile-photos/${profilePhoto.id}`,
-      {
-        headers: { Accept: 'application/json', Authorization: 'Bearer session-token' },
-        method: 'DELETE',
-        signal: anySignal,
-      },
+    await expect(deleteProfilePhoto({ ...api, photoId: profilePhoto.id })).resolves.toEqual([]);
+    expect(api.fetchImplementation).toHaveBeenCalledWith(
+      ...sentWithDeadline('DELETE', `/profile-photos/${profilePhoto.id}`),
     );
   });
 
   it('uses the API error message when media is not configured', async () => {
-    const fetchImplementation = jest.fn().mockResolvedValue(
-      response(
-        {
-          error: {
-            code: 'MEDIA_UNAVAILABLE',
-            message: 'Photo uploads are not configured yet.',
-          },
-          requestId,
-        },
-        503,
-      ),
-    );
+    const error = { code: 'MEDIA_UNAVAILABLE', message: 'Photo uploads are not configured yet.' };
 
-    await expect(listProfilePhotos({ apiBaseUrl, fetchImplementation, getToken })).rejects.toThrow(
-      'Photo uploads are not configured yet.',
+    await expect(listProfilePhotos(signedIn(reply({ error, requestId }, 503)))).rejects.toThrow(
+      error.message,
     );
   });
 });
