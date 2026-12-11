@@ -66,3 +66,5 @@ export function useProfileActions() {
     };
   }, [getToken]);
 }
+
+export type ProfileActions = ReturnType<typeof useProfileActions>;

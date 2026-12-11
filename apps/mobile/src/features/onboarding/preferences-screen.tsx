@@ -1,12 +1,10 @@
 import type { InterestedInValue, PreferencesUpdate, RelationshipIntent } from '@pro-date/contracts';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
 
-import { AppText } from '../../components/app-text';
-import { colors, spacing, typography } from '../../theme/tokens';
-import { OnboardingStepLayout } from './onboarding-step-layout';
+import { OnboardingStepLayout, StepHeading } from './onboarding-step-layout';
 import { ProfileStepFooter } from './profile-step-footer';
-import { SelectionControl } from './selection-control';
+import { ChoiceSection, SelectionControl } from './selection-control';
+import { useStepSave } from './use-step-save';
 
 const audienceOptions: readonly { label: string; value: InterestedInValue }[] = [
   { label: 'Women', value: 'WOMEN' },
@@ -47,11 +45,10 @@ interface PreferencesScreenProps {
 
 export function PreferencesScreen({ initialValue, onBack, onSave }: PreferencesScreenProps) {
   const [interestedIn, setInterestedIn] = useState<InterestedInValue[]>(
-    initialValue?.interestedIn === undefined ? [] : [...initialValue.interestedIn],
+    initialValue?.interestedIn ?? [],
   );
   const [relationshipIntent, setRelationshipIntent] = useState(initialValue?.relationshipIntent);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const { errorMessage, isSaving, save } = useStepSave('Couldn’t save your preferences.');
   const allSelected = interestedIn.length === audienceOptions.length;
 
   const toggleAudience = (value: InterestedInValue) => {
@@ -64,19 +61,6 @@ export function PreferencesScreen({ initialValue, onBack, onSave }: PreferencesS
     );
   };
 
-  const save = async () => {
-    if (interestedIn.length === 0 || relationshipIntent === undefined || isSaving) return;
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      await onSave({ interestedIn, relationshipIntent });
-    } catch (error: unknown) {
-      setErrorMessage(error instanceof Error ? error.message : 'Couldn’t save your preferences.');
-      setIsSaving(false);
-    }
-  };
-
   return (
     <OnboardingStepLayout
       current={4}
@@ -86,21 +70,19 @@ export function PreferencesScreen({ initialValue, onBack, onSave }: PreferencesS
           disabled={interestedIn.length === 0 || relationshipIntent === undefined}
           errorMessage={errorMessage}
           isSaving={isSaving}
-          onPress={() => void save()}
+          onPress={() => {
+            if (interestedIn.length > 0 && relationshipIntent !== undefined)
+              void save(() => onSave({ interestedIn, relationshipIntent }));
+          }}
         />
       }
       onBack={isSaving ? undefined : onBack}
     >
-      <AppText variant="eyebrow">Discovery config</AppText>
-      <AppText variant="display">Who should make your queue?</AppText>
-      <AppText style={styles.supportingText}>
+      <StepHeading eyebrow="Discovery config" title="Who should make your queue?">
         Choose who you want to date and the kind of connection you want right now.
-      </AppText>
+      </StepHeading>
 
-      <View style={styles.section}>
-        <AppText style={styles.sectionLabel} variant="caption">
-          Interested in
-        </AppText>
+      <ChoiceSection label="Interested in">
         <SelectionControl
           disabled={isSaving}
           label="Everyone"
@@ -120,12 +102,9 @@ export function PreferencesScreen({ initialValue, onBack, onSave }: PreferencesS
             selected={interestedIn.includes(option.value)}
           />
         ))}
-      </View>
+      </ChoiceSection>
 
-      <View style={styles.section}>
-        <AppText style={styles.sectionLabel} variant="caption">
-          Looking for
-        </AppText>
+      <ChoiceSection label="Looking for">
         {intentOptions.map((option) => (
           <SelectionControl
             description={option.description}
@@ -137,23 +116,7 @@ export function PreferencesScreen({ initialValue, onBack, onSave }: PreferencesS
             selected={relationshipIntent === option.value}
           />
         ))}
-      </View>
+      </ChoiceSection>
     </OnboardingStepLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  section: {
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  sectionLabel: {
-    color: colors.ink,
-    fontFamily: typography.family.medium,
-    marginBottom: spacing.xs,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 350,
-  },
-});

@@ -1,6 +1,8 @@
 import type { ProfileReview } from '@pro-date/contracts';
 
-/** A complete, published profile for tests. */
+import type { ProfileActions } from '../../auth/use-profile-actions';
+
+/** A complete, published profile for tests. Its height is hidden. */
 export const publishedReview: ProfileReview = {
   missingSections: [],
   photos: [0, 1, 2, 3].map((position) => ({
@@ -48,3 +50,38 @@ export const publishedReview: ProfileReview = {
   ],
   publishedAt: '2026-11-01T10:00:00.000Z',
 };
+
+/** The same profile finished but not yet published, with every detail visible. */
+export const reviewableDraft: ProfileReview = {
+  ...publishedReview,
+  profile: {
+    ...publishedReview.profile,
+    isHeightVisible: true,
+    onboardingStatus: 'IN_PROGRESS',
+    onboardingStep: 'REVIEW',
+  },
+  publishedAt: null,
+};
+
+/** Every profile call as a mock, with the loads already answered. */
+export function mockProfileActions(overrides: Partial<ProfileActions> = {}) {
+  return {
+    captureLocation: jest.fn(),
+    completePhotos: jest.fn(),
+    completePrompts: jest.fn(),
+    loadPhotos: jest.fn().mockResolvedValue([]),
+    loadProfileReview: jest.fn().mockResolvedValue(reviewableDraft),
+    loadPrompts: jest.fn().mockResolvedValue([]),
+    pickPhoto: jest.fn(),
+    publishProfile: jest.fn(),
+    removePhoto: jest.fn(),
+    saveBirthDate: jest.fn(),
+    saveDisplayName: jest.fn(),
+    saveHeight: jest.fn(),
+    saveIdentity: jest.fn(),
+    saveLocation: jest.fn(),
+    savePreferences: jest.fn(),
+    uploadPhoto: jest.fn(),
+    ...overrides,
+  } satisfies ProfileActions;
+}

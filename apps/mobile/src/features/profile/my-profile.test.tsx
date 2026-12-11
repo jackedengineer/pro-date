@@ -1,18 +1,27 @@
+import type { ProfileReview } from '@pro-date/contracts';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import type { ComponentProps } from 'react';
 
 import { AccountActionsContext } from '../account/account-actions';
 import { asDiscoveryProfile, MyProfile } from './my-profile';
 import { publishedReview } from './profile-test-fixtures';
 
+const renderProfile = (
+  review: ProfileReview = publishedReview,
+  overrides: Partial<ComponentProps<typeof MyProfile>> = {},
+) =>
+  render(
+    <MyProfile
+      loadProfileReview={jest.fn().mockResolvedValue(review)}
+      onEdit={jest.fn()}
+      onFinishSetup={jest.fn()}
+      {...overrides}
+    />,
+  );
+
 describe('MyProfile', () => {
   it('opens on the profile as other people see it', async () => {
-    const view = await render(
-      <MyProfile
-        loadProfileReview={jest.fn().mockResolvedValue(publishedReview)}
-        onEdit={jest.fn()}
-        onFinishSetup={jest.fn()}
-      />,
-    );
+    const view = await renderProfile();
 
     expect(await view.findByText(/^Avery, \d+$/)).toBeTruthy();
     expect(view.getByText('Live. This is how you appear in Discover.')).toBeTruthy();
@@ -39,13 +48,7 @@ describe('MyProfile', () => {
 
   it('turns each part of the profile into its own edit', async () => {
     const onEdit = jest.fn();
-    const view = await render(
-      <MyProfile
-        loadProfileReview={jest.fn().mockResolvedValue(publishedReview)}
-        onEdit={onEdit}
-        onFinishSetup={jest.fn()}
-      />,
-    );
+    const view = await renderProfile(publishedReview, { onEdit });
 
     await fireEvent.press(await view.findByRole('tab', { name: 'Edit' }));
     expect(view.getByText('Hidden on your profile.')).toBeTruthy();
@@ -63,17 +66,14 @@ describe('MyProfile', () => {
 
   it('sends an unfinished profile back to setup instead of pretending it is live', async () => {
     const onFinishSetup = jest.fn();
-    const view = await render(
-      <MyProfile
-        loadProfileReview={jest.fn().mockResolvedValue({
-          ...publishedReview,
-          missingSections: ['PROMPTS'],
-          prompts: [],
-          publishedAt: null,
-        })}
-        onEdit={jest.fn()}
-        onFinishSetup={onFinishSetup}
-      />,
+    const view = await renderProfile(
+      {
+        ...publishedReview,
+        missingSections: ['PROMPTS'],
+        prompts: [],
+        publishedAt: null,
+      },
+      { onFinishSetup },
     );
 
     expect(await view.findByText('Your profile isn’t live yet')).toBeTruthy();

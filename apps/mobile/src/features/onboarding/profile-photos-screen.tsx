@@ -9,7 +9,7 @@ import X from 'lucide-react-native/icons/x';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import { useReducedMotionPreference } from '../../theme/motion';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,13 +20,15 @@ import {
   View,
 } from 'react-native';
 
+import { errorText } from '../../api/error-text';
 import type { LocalProfilePhoto } from '../../api/profile-photos';
-import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
+import { DraftStep } from './draft-step';
 import { DraggablePhoto } from './draggable-photo';
-import { OnboardingStepLayout } from './onboarding-step-layout';
 import { ProfileStepFooter } from './profile-step-footer';
+import { useLoad } from './use-load';
+import { useStepSave } from './use-step-save';
 
 interface ProfilePhotosScreenProps {
   completePhotos: (photoIds: string[]) => Promise<void>;
@@ -38,6 +40,10 @@ interface ProfilePhotosScreenProps {
 }
 
 const PHOTO_CARD_ASPECT_RATIO = 4 / 5;
+const reorderings = [
+  { Icon: ArrowLeft, direction: 'earlier', offset: -1 },
+  { Icon: ArrowRight, direction: 'later', offset: 1 },
+] as const;
 
 function getPhotoCardSize(gridWidth: number) {
   const width = Math.max(0, (gridWidth - spacing.md) / 2);
@@ -52,10 +58,6 @@ function sortPhotos(photos: ProfilePhoto[]): ProfilePhoto[] {
   return [...photos].sort((left, right) => left.position - right.position);
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
 export function ProfilePhotosScreen({
   completePhotos,
   loadPhotos,
@@ -66,13 +68,15 @@ export function ProfilePhotosScreen({
 }: ProfilePhotosScreenProps) {
   const reducedMotion = useReducedMotionPreference();
   const { width: viewportWidth } = useWindowDimensions();
-  const [photos, setPhotos] = useState<ProfilePhoto[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const load = useCallback(async () => sortPhotos(await loadPhotos()), [loadPhotos]);
+  const draft = useLoad<ProfilePhoto[]>(load, [], 'Couldn’t load your photo draft.');
+  const { data: photos, setData: setPhotos } = draft;
+  const { errorMessage, isSaving, save, setErrorMessage } = useStepSave(
+    'Couldn’t commit your photos.',
+  );
   const [activePosition, setActivePosition] = useState<number | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [measuredGridWidth, setMeasuredGridWidth] = useState<number | null>(null);
+  const isBusy = activePosition !== null || isSaving;
   const photosByPosition = new Map(photos.map((photo) => [photo.position, photo]));
   const gridWidth = measuredGridWidth ?? Math.max(0, viewportWidth - spacing.lg * 2);
   const photoCardSize = getPhotoCardSize(gridWidth);
@@ -85,81 +89,33 @@ export function ProfilePhotosScreen({
     );
   }, []);
 
-  const refresh = useCallback(async () => {
-    setLoadError(null);
-    setIsLoading(true);
-
-    try {
-      setPhotos(sortPhotos(await loadPhotos()));
-    } catch (error: unknown) {
-      setLoadError(errorMessage(error, 'Couldn’t load your photo draft.'));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadPhotos]);
-
-  useEffect(() => {
-    let isActive = true;
-
-    void loadPhotos()
-      .then((draftPhotos) => {
-        if (isActive) setPhotos(sortPhotos(draftPhotos));
-      })
-      .catch((error: unknown) => {
-        if (isActive) {
-          setLoadError(errorMessage(error, 'Couldn’t load your photo draft.'));
-        }
-      })
-      .finally(() => {
-        if (isActive) setIsLoading(false);
-      });
-
-    return () => {
-      isActive = false;
-    };
-  }, [loadPhotos]);
-
-  const addPhoto = async (position: number) => {
-    if (activePosition !== null || isSaving) return;
-
-    setActionError(null);
+  const changePhotos = async (
+    position: number,
+    fallback: string,
+    change: () => Promise<ProfilePhoto[] | null>,
+  ) => {
+    setErrorMessage(null);
     setActivePosition(position);
 
     try {
-      const selectedPhoto = await pickPhoto();
-
-      if (selectedPhoto !== null) {
-        setPhotos(sortPhotos(await uploadPhoto(selectedPhoto, position)));
-      }
+      const changed = await change();
+      if (changed !== null) setPhotos(sortPhotos(changed));
     } catch (error: unknown) {
-      setActionError(errorMessage(error, 'Couldn’t add that photo.'));
+      setErrorMessage(errorText(error, fallback));
     } finally {
       setActivePosition(null);
     }
   };
 
-  const movePhoto = (index: number, direction: -1 | 1) => {
-    const destination = index + direction;
+  const addPhoto = (position: number) =>
+    changePhotos(position, 'Couldn’t add that photo.', async () => {
+      const selectedPhoto = await pickPhoto();
 
-    if (destination < 0 || destination >= photos.length || activePosition !== null || isSaving) {
-      return;
-    }
-
-    setPhotos((current) => {
-      const next = [...current];
-      const currentPhoto = next[index];
-      const destinationPhoto = next[destination];
-
-      if (currentPhoto === undefined || destinationPhoto === undefined) return current;
-      next[index] = destinationPhoto;
-      next[destination] = currentPhoto;
-
-      return next.map((photo, position) => ({ ...photo, position }));
+      return selectedPhoto === null ? null : uploadPhoto(selectedPhoto, position);
     });
-  };
 
-  const movePhotoTo = (from: number, to: number) => {
-    if (from === to || activePosition !== null || isSaving) return;
+  const movePhoto = (from: number, to: number) => {
+    if (from === to || isBusy) return;
 
     setPhotos((current) => {
       const moved = current[from];
@@ -171,229 +127,171 @@ export function ProfilePhotosScreen({
     });
   };
 
-  const confirmRemove = (photo: ProfilePhoto, position: number) => {
-    if (activePosition !== null || isSaving) return;
-
+  const confirmRemove = (photo: ProfilePhoto, position: number) =>
     Alert.alert(
       'Remove this photo?',
       'It will be deleted from your Merge profile and media storage.',
       [
         { style: 'cancel', text: 'Keep photo' },
         {
-          onPress: () => {
-            setActionError(null);
-            setActivePosition(position);
-            void removePhoto(photo.id)
-              .then((remaining) => setPhotos(sortPhotos(remaining)))
-              .catch((error: unknown) =>
-                setActionError(errorMessage(error, 'Couldn’t remove that photo.')),
-              )
-              .finally(() => setActivePosition(null));
-          },
+          onPress: () =>
+            void changePhotos(position, 'Couldn’t remove that photo.', () => removePhoto(photo.id)),
           style: 'destructive',
           text: 'Remove',
         },
       ],
     );
-  };
-
-  const complete = async () => {
-    if (photos.length < PROFILE_PHOTO_MIN_COUNT || activePosition !== null || isSaving) return;
-
-    setActionError(null);
-    setIsSaving(true);
-
-    try {
-      await completePhotos(photos.map((photo) => photo.id));
-    } catch (error: unknown) {
-      setActionError(errorMessage(error, 'Couldn’t commit your photos.'));
-      setIsSaving(false);
-    }
-  };
 
   return (
-    <OnboardingStepLayout
+    <DraftStep
+      count={`${photos.length} / ${PROFILE_PHOTO_MAX_COUNT} added`}
       current={7}
+      draft={draft}
+      errorStyle={styles.loadError}
+      errorTitle="Photos unavailable"
+      eyebrow="Your photos"
       footer={
-        loadError === null ? (
-          <ProfileStepFooter
-            accessibilityLabel="Commit photos and continue"
-            disabled={photos.length < PROFILE_PHOTO_MIN_COUNT || activePosition !== null}
-            errorMessage={actionError}
-            isSaving={isSaving}
-            onPress={() => void complete()}
-          />
-        ) : null
+        <ProfileStepFooter
+          accessibilityLabel="Commit photos and continue"
+          disabled={photos.length < PROFILE_PHOTO_MIN_COUNT || activePosition !== null}
+          errorMessage={errorMessage}
+          isSaving={isSaving}
+          onPress={() => void save(() => completePhotos(photos.map((photo) => photo.id)))}
+        />
       }
-      onBack={activePosition === null && !isSaving ? onBack : undefined}
+      loadingText="Fetching your photo draft…"
+      onBack={isBusy ? undefined : onBack}
+      retryLabel="Retry loading photos"
+      supportingText="Add four to six photos. A clear face, your favourite places, and life beyond the laptop. Hold and drag to reorder; the first photo is your main one."
+      title="A little more you."
     >
-      <View style={styles.headingRow}>
-        <View style={styles.headingCopy}>
-          <AppText variant="eyebrow">Your photos</AppText>
-          <AppText variant="display">A little more you.</AppText>
-        </View>
-        <View style={styles.countPill}>
-          <AppText style={styles.countText} variant="caption">
-            {photos.length} / {PROFILE_PHOTO_MAX_COUNT} added
-          </AppText>
-        </View>
-      </View>
-      <AppText style={styles.supportingText}>
-        Add four to six photos. A clear face, your favourite places, and life beyond the laptop.
-        Hold and drag to reorder; the first photo is your main one.
-      </AppText>
+      <View onLayout={measureGrid} style={styles.grid} testID="profile-photo-grid">
+        {Array.from({ length: PROFILE_PHOTO_MAX_COUNT }, (_, index) => {
+          const currentPhoto = photosByPosition.get(index);
 
-      {isLoading ? (
-        <View accessibilityRole="progressbar" style={styles.loadingCard}>
-          <ActivityIndicator color={colors.plum} />
-          <AppText style={styles.supportingText}>Fetching your photo draft…</AppText>
-        </View>
-      ) : loadError === null ? (
-        <View onLayout={measureGrid} style={styles.grid} testID="profile-photo-grid">
-          {Array.from({ length: PROFILE_PHOTO_MAX_COUNT }, (_, index) => {
-            const currentPhoto = photosByPosition.get(index);
-
-            if (currentPhoto === undefined) {
-              const isUploading = activePosition === index;
-
-              return (
-                <Pressable
-                  accessibilityLabel={`Add photo ${index + 1}`}
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    busy: isUploading,
-                    disabled: activePosition !== null || isSaving,
-                  }}
-                  disabled={activePosition !== null || isSaving}
-                  key={`empty-${index}`}
-                  onPress={() => void addPhoto(index)}
-                  style={({ pressed }) => [
-                    styles.photoCard,
-                    photoCardSize,
-                    styles.emptyCard,
-                    pressed && styles.cardPressed,
-                  ]}
-                >
-                  <View
-                    pointerEvents="none"
-                    style={styles.emptyContent}
-                    testID={`empty-photo-content-${index}`}
-                  >
-                    {isUploading ? (
-                      <>
-                        <ActivityIndicator color={colors.plum} />
-                        <AppText style={styles.addLabel} variant="caption">
-                          Uploading…
-                        </AppText>
-                      </>
-                    ) : (
-                      <>
-                        <View style={styles.addIcon}>
-                          <Plus size={24} color={colors.plum} />
-                        </View>
-                        <AppText style={styles.addLabel} variant="caption">
-                          {index === 0 ? 'Add lead photo' : `Add photo ${index + 1}`}
-                        </AppText>
-                      </>
-                    )}
-                  </View>
-                </Pressable>
-              );
-            }
-
-            const photoOrderIndex = photos.findIndex((photo) => photo.id === currentPhoto.id);
+          if (currentPhoto === undefined) {
+            const isUploading = activePosition === index;
 
             return (
-              <DraggablePhoto
-                key={currentPhoto.id}
-                testID={`profile-photo-slot-${index}`}
-                style={[styles.photoCard, photoCardSize]}
-                index={photoOrderIndex}
-                count={photos.length}
-                columns={2}
-                cellWidth={photoCardSize.width}
-                cellHeight={photoCardSize.height}
-                gap={spacing.md}
-                disabled={activePosition !== null || isSaving}
-                onMove={movePhotoTo}
+              <Pressable
+                accessibilityLabel={`Add photo ${index + 1}`}
+                accessibilityRole="button"
+                accessibilityState={{
+                  busy: isUploading,
+                  disabled: isBusy,
+                }}
+                disabled={isBusy}
+                key={`empty-${index}`}
+                onPress={() => void addPhoto(index)}
+                style={({ pressed }) => [
+                  styles.photoCard,
+                  photoCardSize,
+                  styles.emptyCard,
+                  pressed && styles.cardPressed,
+                ]}
               >
-                <Image
-                  accessible
-                  accessibilityLabel={
-                    index === 0 ? 'Lead profile photo' : `Profile photo ${index + 1}`
-                  }
-                  accessibilityIgnoresInvertColors
-                  cachePolicy="memory-disk"
-                  contentFit="cover"
-                  contentPosition="center"
-                  source={{ uri: currentPhoto.deliveryUrl }}
-                  style={StyleSheet.absoluteFill}
-                  testID={`profile-photo-image-${index}`}
-                  transition={reducedMotion ? 0 : 180}
-                />
-                <View pointerEvents="none" style={styles.imageOutline} />
-                <View style={styles.photoHeader}>
-                  <View style={styles.positionBadge}>
-                    <AppText style={styles.positionText} variant="caption">
-                      {index === 0 ? 'Main' : `${index + 1}`}
-                    </AppText>
-                  </View>
-                  <Pressable
-                    accessibilityLabel={`Remove photo ${index + 1}`}
-                    accessibilityRole="button"
-                    disabled={activePosition !== null || isSaving}
-                    onPress={() => confirmRemove(currentPhoto, index)}
-                    style={styles.removeButton}
-                  >
-                    {activePosition === index ? (
-                      <ActivityIndicator color={colors.ink} size="small" />
-                    ) : (
-                      <X size={20} color={colors.ink} />
-                    )}
-                  </Pressable>
+                <View
+                  pointerEvents="none"
+                  style={styles.emptyContent}
+                  testID={`empty-photo-content-${index}`}
+                >
+                  {isUploading ? (
+                    <>
+                      <ActivityIndicator color={colors.plum} />
+                      <AppText style={styles.addLabel} variant="caption">
+                        Uploading…
+                      </AppText>
+                    </>
+                  ) : (
+                    <>
+                      <View style={styles.addIcon}>
+                        <Plus size={24} color={colors.plum} />
+                      </View>
+                      <AppText style={styles.addLabel} variant="caption">
+                        {index === 0 ? 'Add lead photo' : `Add photo ${index + 1}`}
+                      </AppText>
+                    </>
+                  )}
                 </View>
-                <View style={styles.reorderRow}>
-                  <Pressable
-                    accessibilityLabel={`Move photo ${index + 1} earlier`}
-                    accessibilityRole="button"
-                    disabled={photoOrderIndex === 0 || activePosition !== null || isSaving}
-                    onPress={() => movePhoto(photoOrderIndex, -1)}
-                    style={[
-                      styles.reorderButton,
-                      photoOrderIndex === 0 && styles.reorderButtonDisabled,
-                    ]}
-                  >
-                    <ArrowLeft size={18} color={colors.ink} />
-                  </Pressable>
-                  <Pressable
-                    accessibilityLabel={`Move photo ${index + 1} later`}
-                    accessibilityRole="button"
-                    disabled={
-                      photoOrderIndex === photos.length - 1 || activePosition !== null || isSaving
-                    }
-                    onPress={() => movePhoto(photoOrderIndex, 1)}
-                    style={[
-                      styles.reorderButton,
-                      photoOrderIndex === photos.length - 1 && styles.reorderButtonDisabled,
-                    ]}
-                  >
-                    <ArrowRight size={18} color={colors.ink} />
-                  </Pressable>
-                </View>
-              </DraggablePhoto>
+              </Pressable>
             );
-          })}
-        </View>
-      ) : (
-        <View accessibilityRole="alert" accessible style={styles.errorCard}>
-          <AppText style={styles.errorTitle} variant="title">
-            Photos unavailable
-          </AppText>
-          <AppText style={styles.errorText}>{loadError}</AppText>
-          <AppButton label="Retry loading photos" onPress={() => void refresh()} />
-        </View>
-      )}
-    </OnboardingStepLayout>
+          }
+
+          const photoOrderIndex = photos.findIndex((photo) => photo.id === currentPhoto.id);
+
+          return (
+            <DraggablePhoto
+              key={currentPhoto.id}
+              testID={`profile-photo-slot-${index}`}
+              style={[styles.photoCard, photoCardSize]}
+              index={photoOrderIndex}
+              count={photos.length}
+              columns={2}
+              cellWidth={photoCardSize.width}
+              cellHeight={photoCardSize.height}
+              gap={spacing.md}
+              disabled={isBusy}
+              onMove={movePhoto}
+            >
+              <Image
+                accessible
+                accessibilityLabel={
+                  index === 0 ? 'Lead profile photo' : `Profile photo ${index + 1}`
+                }
+                accessibilityIgnoresInvertColors
+                cachePolicy="memory-disk"
+                contentFit="cover"
+                contentPosition="center"
+                source={{ uri: currentPhoto.deliveryUrl }}
+                style={StyleSheet.absoluteFill}
+                testID={`profile-photo-image-${index}`}
+                transition={reducedMotion ? 0 : 180}
+              />
+              <View pointerEvents="none" style={styles.imageOutline} />
+              <View style={styles.photoHeader}>
+                <View style={styles.positionBadge}>
+                  <AppText style={styles.positionText} variant="caption">
+                    {index === 0 ? 'Main' : `${index + 1}`}
+                  </AppText>
+                </View>
+                <Pressable
+                  accessibilityLabel={`Remove photo ${index + 1}`}
+                  accessibilityRole="button"
+                  disabled={isBusy}
+                  onPress={() => confirmRemove(currentPhoto, index)}
+                  style={styles.roundButton}
+                >
+                  {activePosition === index ? (
+                    <ActivityIndicator color={colors.ink} size="small" />
+                  ) : (
+                    <X size={20} color={colors.ink} />
+                  )}
+                </Pressable>
+              </View>
+              <View style={styles.reorderRow}>
+                {reorderings.map(({ Icon, direction, offset }) => {
+                  const destination = photoOrderIndex + offset;
+                  const isEdge = destination < 0 || destination >= photos.length;
+
+                  return (
+                    <Pressable
+                      accessibilityLabel={`Move photo ${index + 1} ${direction}`}
+                      accessibilityRole="button"
+                      disabled={isEdge || isBusy}
+                      key={direction}
+                      onPress={() => movePhoto(photoOrderIndex, destination)}
+                      style={[styles.roundButton, isEdge && styles.reorderButtonDisabled]}
+                    >
+                      <Icon size={18} color={colors.ink} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </DraggablePhoto>
+          );
+        })}
+      </View>
+    </DraftStep>
   );
 }
 
@@ -414,17 +312,6 @@ const styles = StyleSheet.create({
   cardPressed: {
     backgroundColor: colors.plumSoft,
   },
-  countPill: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.sand,
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  countText: {
-    color: colors.plum,
-    fontFamily: typography.family.medium,
-  },
   emptyCard: {
     backgroundColor: colors.surface,
     borderColor: colors.fieldBorder,
@@ -442,42 +329,12 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  errorCard: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.md,
-    gap: spacing.md,
-    marginTop: spacing.sm,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
-  },
-  errorTitle: {
-    color: colors.danger,
-    fontSize: 21,
-  },
+  loadError: { marginTop: spacing.sm },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.md,
     marginTop: spacing.sm,
-  },
-  headingCopy: {
-    gap: spacing.sm,
-  },
-  headingRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'column',
-    gap: spacing.sm,
-  },
-  loadingCard: {
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    gap: spacing.md,
-    justifyContent: 'center',
-    minHeight: 220,
-    padding: spacing.lg,
   },
   photoCard: {
     backgroundColor: colors.border,
@@ -511,7 +368,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.family.medium,
     fontSize: 12,
   },
-  reorderButton: {
+  roundButton: {
     alignItems: 'center',
     backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderRadius: radii.pill,
@@ -528,17 +385,5 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     position: 'absolute',
     right: spacing.sm,
-  },
-  removeButton: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderRadius: radii.pill,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 360,
   },
 });

@@ -3,23 +3,12 @@ import { StyleSheet } from 'react-native';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
 
 export const styles = StyleSheet.create({
-  autosaveText: {
-    textAlign: 'center',
-  },
   characterCount: {
     fontVariant: ['tabular-nums'],
   },
   content: {
     gap: spacing.md,
     marginTop: spacing.xs,
-  },
-  errorMessage: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
   },
   fieldGroup: {
     gap: spacing.sm,
@@ -33,15 +22,6 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
     justifyContent: 'space-between',
-  },
-  footer: {
-    gap: spacing.md,
-    marginTop: 'auto',
-  },
-  header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
   },
   input: {
     backgroundColor: colors.surface,
@@ -58,15 +38,9 @@ export const styles = StyleSheet.create({
   inputFocused: {
     borderColor: colors.plum,
   },
-  progress: {
-    flex: 1,
-  },
   screen: {
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-  },
-  scrollContent: {
-    flexGrow: 1,
   },
   supportingText: {
     color: colors.muted,

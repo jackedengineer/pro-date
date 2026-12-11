@@ -1,29 +1,24 @@
 import type { ProfilePromptAnswer } from '@pro-date/contracts';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import type { ComponentProps } from 'react';
 import { Keyboard } from 'react-native';
 
+import { reviewableDraft } from '../profile/profile-test-fixtures';
 import { ProfilePromptsScreen } from './profile-prompts-screen';
 
-const savedPrompts: ProfilePromptAnswer[] = [
-  {
-    answer: 'I build tiny tools that make creative work feel lighter.',
-    id: '00000000-0000-4000-8000-000000000001',
-    position: 0,
-    promptId: 'weekend_build',
-  },
-  {
-    answer: 'Coffee, a long walk, and one wildly specific playlist.',
-    id: '00000000-0000-4000-8000-000000000002',
-    position: 1,
-    promptId: 'debug_bad_day',
-  },
-  {
-    answer: 'Curious questions, kind reviews, and excellent snack choices.',
-    id: '00000000-0000-4000-8000-000000000003',
-    position: 2,
-    promptId: 'merge_criteria',
-  },
-];
+const savedPrompts = reviewableDraft.prompts;
+
+const renderPrompts = (
+  prompts: ProfilePromptAnswer[] = savedPrompts,
+  overrides: Partial<ComponentProps<typeof ProfilePromptsScreen>> = {},
+) =>
+  render(
+    <ProfilePromptsScreen
+      completePrompts={jest.fn()}
+      loadPrompts={jest.fn().mockResolvedValue(prompts)}
+      {...overrides}
+    />,
+  );
 
 describe('ProfilePromptsScreen', () => {
   afterEach(() => {
@@ -31,12 +26,7 @@ describe('ProfilePromptsScreen', () => {
   });
 
   it('offers the focused catalogue and prevents duplicate selections', async () => {
-    const view = await render(
-      <ProfilePromptsScreen
-        completePrompts={jest.fn()}
-        loadPrompts={jest.fn().mockResolvedValue(savedPrompts)}
-      />,
-    );
+    const view = await renderPrompts();
 
     await waitFor(() => expect(view.getByText('3 / 3 ready')).toBeTruthy());
     await fireEvent.press(view.getByRole('button', { name: 'Change prompt 1' }));
@@ -55,12 +45,7 @@ describe('ProfilePromptsScreen', () => {
   });
 
   it('keeps commit disabled for a one-word answer and shows live guidance', async () => {
-    const view = await render(
-      <ProfilePromptsScreen
-        completePrompts={jest.fn()}
-        loadPrompts={jest.fn().mockResolvedValue(savedPrompts)}
-      />,
-    );
+    const view = await renderPrompts();
 
     await waitFor(() => expect(view.getByLabelText('Answer prompt 1')).toBeTruthy());
     await fireEvent.changeText(view.getByLabelText('Answer prompt 1'), 'Coffee.');
@@ -73,12 +58,7 @@ describe('ProfilePromptsScreen', () => {
   });
 
   it('lets a new user select three prompts and continue with five-word answers', async () => {
-    const view = await render(
-      <ProfilePromptsScreen
-        completePrompts={jest.fn()}
-        loadPrompts={jest.fn().mockResolvedValue([])}
-      />,
-    );
+    const view = await renderPrompts([]);
 
     await fireEvent.press(await view.findByRole('button', { name: 'Choose prompt 1' }));
     await fireEvent.press(
@@ -116,18 +96,11 @@ describe('ProfilePromptsScreen', () => {
 
   it('counts a thirty-character answer as ready even with fewer than five words', async () => {
     const longAnswer = 'Delightfully overengineered weekends.';
-    const view = await render(
-      <ProfilePromptsScreen
-        completePrompts={jest.fn()}
-        loadPrompts={jest
-          .fn()
-          .mockResolvedValue([
-            { ...savedPrompts[0], answer: longAnswer },
-            savedPrompts[1],
-            savedPrompts[2],
-          ])}
-      />,
-    );
+    const view = await renderPrompts([
+      { ...savedPrompts[0]!, answer: longAnswer },
+      savedPrompts[1]!,
+      savedPrompts[2]!,
+    ]);
 
     expect(longAnswer.length).toBeGreaterThanOrEqual(30);
     await waitFor(() => expect(view.getByText('3 / 3 ready')).toBeTruthy());
@@ -136,12 +109,7 @@ describe('ProfilePromptsScreen', () => {
 
   it('dismisses the keyboard from the prompt answer Done key', async () => {
     const dismissKeyboard = jest.spyOn(Keyboard, 'dismiss').mockImplementation();
-    const view = await render(
-      <ProfilePromptsScreen
-        completePrompts={jest.fn()}
-        loadPrompts={jest.fn().mockResolvedValue(savedPrompts)}
-      />,
-    );
+    const view = await renderPrompts();
     const thirdAnswer = await view.findByLabelText('Answer prompt 3');
 
     expect(thirdAnswer.props.returnKeyType).toBe('done');
@@ -152,12 +120,7 @@ describe('ProfilePromptsScreen', () => {
 
   it('commits the trimmed visible answers in order', async () => {
     const completePrompts = jest.fn().mockResolvedValue(undefined);
-    const view = await render(
-      <ProfilePromptsScreen
-        completePrompts={completePrompts}
-        loadPrompts={jest.fn().mockResolvedValue(savedPrompts)}
-      />,
-    );
+    const view = await renderPrompts(savedPrompts, { completePrompts });
 
     await waitFor(() =>
       expect(view.getByRole('button', { name: 'Commit prompts and continue' })).toBeEnabled(),
@@ -189,9 +152,7 @@ describe('ProfilePromptsScreen', () => {
 
   it('shows a recoverable load error', async () => {
     const loadPrompts = jest.fn().mockRejectedValue(new Error('The API is unavailable.'));
-    const view = await render(
-      <ProfilePromptsScreen completePrompts={jest.fn()} loadPrompts={loadPrompts} />,
-    );
+    const view = await renderPrompts(undefined, { loadPrompts });
 
     await waitFor(() => expect(view.getByText('The API is unavailable.')).toBeTruthy());
     await fireEvent.press(view.getByRole('button', { name: 'Retry loading prompts' }));

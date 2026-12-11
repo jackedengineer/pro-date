@@ -1,5 +1,3 @@
-import type { ProfileReview } from '@pro-date/contracts';
-import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { AppButton } from '../../components/app-button';
@@ -13,6 +11,7 @@ import {
   type EditableStep,
   type ProfileOnboardingFlowProps,
 } from '../onboarding/profile-onboarding-flow';
+import { useLoad } from '../onboarding/use-load';
 
 interface ProfileEditFlowProps extends Omit<ProfileOnboardingFlowProps, 'initialUser' | 'edit'> {
   step: EditableStep;
@@ -24,35 +23,22 @@ interface ProfileEditFlowProps extends Omit<ProfileOnboardingFlowProps, 'initial
  * through the same calls as setup; a live profile stays live, so there is nothing to publish.
  */
 export function ProfileEditFlow({ step, onDone, ...actions }: ProfileEditFlowProps) {
-  const { loadProfileReview } = actions;
-  const [review, setReview] = useState<ProfileReview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void loadProfileReview()
-      .then((loaded) => {
-        if (active) setReview(loaded);
-      })
-      .catch((failure: unknown) => {
-        if (active)
-          setError(failure instanceof Error ? failure.message : 'Couldn’t load your profile.');
-      });
-    return () => {
-      active = false;
-    };
-  }, [loadProfileReview]);
+  const { data: review, loadError } = useLoad(
+    actions.loadProfileReview,
+    null,
+    'Couldn’t load your profile.',
+  );
 
   if (review === null)
     return (
       <Screen style={styles.pending}>
-        {error === null ? (
+        {loadError === null ? (
           <View accessibilityRole="progressbar" accessibilityLabel="Loading your profile">
             <ActivityIndicator color={colors.plum} />
           </View>
         ) : (
           <>
-            <ErrorNotice message={error} />
+            <ErrorNotice message={loadError} />
             <AppText style={styles.muted}>Nothing was changed.</AppText>
             <AppButton label="Close" variant="secondary" onPress={onDone} />
           </>

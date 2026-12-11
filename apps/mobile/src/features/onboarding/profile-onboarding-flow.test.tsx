@@ -1,80 +1,25 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Keyboard, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
+import type { CurrentUser } from '../../api/current-user';
 import type { ProfileCheckpoint } from '../../api/profile';
-import type { ProfileReview } from '@pro-date/contracts';
-import { ProfileOnboardingFlow } from './profile-onboarding-flow';
+import { mockProfileActions, reviewableDraft } from '../profile/profile-test-fixtures';
+import { ProfileOnboardingFlow, type ProfileOnboardingFlowProps } from './profile-onboarding-flow';
 
-const newUser = {
+const newUser: CurrentUser = {
   id: '729438da-99b3-4d3d-b566-bfe94401829b',
-  onboardingStep: 'NAME' as const,
-  onboardingStatus: 'NOT_STARTED' as const,
+  onboardingStep: 'NAME',
+  onboardingStatus: 'NOT_STARTED',
 };
 
-const profileReview: ProfileReview = {
-  missingSections: [],
-  photos: Array.from({ length: 4 }, (_, position) => ({
-    deliveryUrl: `https://res.cloudinary.com/pro-date-dev/image/upload/profile-${position}.jpg`,
-    height: 1600,
-    id: `00000000-0000-4000-8000-${(position + 1).toString().padStart(12, '0')}`,
-    position,
-    width: 1200,
-  })),
-  profile: {
-    arePronounsVisible: true,
-    birthDate: '1998-08-19',
-    displayName: 'Avery',
-    genderIdentity: 'Non-binary',
-    hasLocation: true,
-    heightCm: 173,
-    interestedIn: ['WOMEN'],
-    isGenderVisible: true,
-    isHeightVisible: true,
-    locationLabel: 'Bengaluru, Karnataka',
-    onboardingStatus: 'IN_PROGRESS',
-    onboardingStep: 'REVIEW',
-    pronouns: 'they/them',
-    relationshipIntent: 'LONG_TERM',
-  },
-  prompts: [
-    {
-      answer: 'I build tiny tools that make creative work feel lighter.',
-      id: '10000000-0000-4000-8000-000000000001',
-      position: 0,
-      promptId: 'weekend_build',
-    },
-    {
-      answer: 'Coffee, a long walk, and one wildly specific playlist.',
-      id: '10000000-0000-4000-8000-000000000002',
-      position: 1,
-      promptId: 'debug_bad_day',
-    },
-    {
-      answer: 'Curious questions, kind reviews, and excellent snack choices.',
-      id: '10000000-0000-4000-8000-000000000003',
-      position: 2,
-      promptId: 'merge_criteria',
-    },
-  ],
-  publishedAt: null,
-};
+const resumeAt = (onboardingStep: CurrentUser['onboardingStep']): CurrentUser => ({
+  ...newUser,
+  onboardingStatus: 'IN_PROGRESS',
+  onboardingStep,
+});
 
-const foundationProps = {
-  captureLocation: jest.fn(),
-  completePhotos: jest.fn(),
-  completePrompts: jest.fn(),
-  loadPhotos: jest.fn().mockResolvedValue([]),
-  loadProfileReview: jest.fn().mockResolvedValue(profileReview),
-  loadPrompts: jest.fn().mockResolvedValue([]),
-  pickPhoto: jest.fn(),
-  publishProfile: jest.fn(),
-  removePhoto: jest.fn(),
-  saveHeight: jest.fn(),
-  saveIdentity: jest.fn(),
-  saveLocation: jest.fn(),
-  savePreferences: jest.fn(),
-  uploadPhoto: jest.fn(),
-};
+const renderFlow = (overrides: Partial<ProfileOnboardingFlowProps> = {}) =>
+  render(<ProfileOnboardingFlow {...mockProfileActions()} initialUser={newUser} {...overrides} />);
 
 function profileCheckpoint(overrides: Partial<ProfileCheckpoint> = {}): ProfileCheckpoint {
   return {
@@ -102,14 +47,7 @@ describe('ProfileOnboardingFlow', () => {
   });
 
   it('introduces the profile journey and its signature language', async () => {
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={newUser}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={jest.fn()}
-      />,
-    );
+    const view = await renderFlow();
 
     expect(view.getByText('Build a profile worth replying to.')).toBeTruthy();
     expect(view.getByText('9 small steps')).toBeTruthy();
@@ -122,14 +60,7 @@ describe('ProfileOnboardingFlow', () => {
 
   it('keeps the name question clear and validates before saving', async () => {
     const saveDisplayName = jest.fn();
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={newUser}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={saveDisplayName}
-      />,
-    );
+    const view = await renderFlow({ saveDisplayName });
 
     await fireEvent.press(view.getByRole('button', { name: 'Start building' }));
     expect(view.getByText('What should we call you?')).toBeTruthy();
@@ -144,14 +75,7 @@ describe('ProfileOnboardingFlow', () => {
   });
 
   it('keeps the field geometry stable when focus changes', async () => {
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={newUser}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={jest.fn()}
-      />,
-    );
+    const view = await renderFlow();
 
     await fireEvent.press(view.getByRole('button', { name: 'Start building' }));
     const input = view.getByLabelText('First name or chosen name');
@@ -179,14 +103,7 @@ describe('ProfileOnboardingFlow', () => {
         onboardingStep: 'BIRTHDAY',
       }),
     );
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={newUser}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={saveDisplayName}
-      />,
-    );
+    const view = await renderFlow({ saveDisplayName });
 
     await fireEvent.press(view.getByRole('button', { name: 'Start building' }));
     const input = view.getByLabelText('First name or chosen name');
@@ -206,14 +123,7 @@ describe('ProfileOnboardingFlow', () => {
           resolveSave = resolve;
         }),
     );
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={newUser}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={saveDisplayName}
-      />,
-    );
+    const view = await renderFlow({ saveDisplayName });
 
     await fireEvent.press(view.getByRole('button', { name: 'Start building' }));
     await fireEvent.changeText(view.getByLabelText('First name or chosen name'), '  Ada  ');
@@ -234,14 +144,7 @@ describe('ProfileOnboardingFlow', () => {
 
   it('preserves the name and shows a recoverable save error', async () => {
     const saveDisplayName = jest.fn().mockRejectedValue(new Error('The API is unavailable.'));
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={newUser}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={saveDisplayName}
-      />,
-    );
+    const view = await renderFlow({ saveDisplayName });
 
     await fireEvent.press(view.getByRole('button', { name: 'Start building' }));
     await fireEvent.changeText(view.getByLabelText('First name or chosen name'), 'Ada');
@@ -255,18 +158,7 @@ describe('ProfileOnboardingFlow', () => {
   });
 
   it('resumes at the server-provided checkpoint after an app restart', async () => {
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={{
-          ...newUser,
-          onboardingStatus: 'IN_PROGRESS',
-          onboardingStep: 'BIRTHDAY',
-        }}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={jest.fn()}
-      />,
-    );
+    const view = await renderFlow({ initialUser: resumeAt('BIRTHDAY') });
 
     expect(view.getByText('One quick age check.')).toBeTruthy();
   });
@@ -278,18 +170,7 @@ describe('ProfileOnboardingFlow', () => {
         displayName: 'Ada',
       }),
     );
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={{
-          ...newUser,
-          onboardingStatus: 'IN_PROGRESS',
-          onboardingStep: 'BIRTHDAY',
-        }}
-        saveBirthDate={saveBirthDate}
-        saveDisplayName={jest.fn()}
-      />,
-    );
+    const view = await renderFlow({ initialUser: resumeAt('BIRTHDAY'), saveBirthDate });
 
     await fireEvent(
       view.getByTestId('birthday-picker'),
@@ -335,23 +216,14 @@ describe('ProfileOnboardingFlow', () => {
     const saveHeight = jest
       .fn()
       .mockResolvedValue(profileCheckpoint({ heightCm: 173, onboardingStep: 'PHOTOS' }));
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        captureLocation={captureLocation}
-        initialUser={{
-          ...newUser,
-          onboardingStatus: 'IN_PROGRESS',
-          onboardingStep: 'IDENTITY',
-        }}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={jest.fn()}
-        saveHeight={saveHeight}
-        saveIdentity={saveIdentity}
-        saveLocation={saveLocation}
-        savePreferences={savePreferences}
-      />,
-    );
+    const view = await renderFlow({
+      captureLocation,
+      initialUser: resumeAt('IDENTITY'),
+      saveHeight,
+      saveIdentity,
+      saveLocation,
+      savePreferences,
+    });
 
     await fireEvent.press(view.getByRole('radio', { name: 'Non-binary' }));
     await fireEvent.press(view.getByRole('radio', { name: 'they/them' }));
@@ -394,31 +266,17 @@ describe('ProfileOnboardingFlow', () => {
     ['PROMPTS', 'Give them something to reply to.'],
     ['REVIEW', 'Looking like you?'],
   ] as const)('resumes %s at its dedicated screen', async (onboardingStep, heading) => {
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={{ ...newUser, onboardingStatus: 'IN_PROGRESS', onboardingStep }}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={jest.fn()}
-      />,
-    );
+    const view = await renderFlow({ initialUser: resumeAt(onboardingStep) });
 
     expect(view.getByText(heading)).toBeTruthy();
   });
 
   it('returns directly to review after editing a published profile field', async () => {
     const saveDisplayName = jest.fn().mockResolvedValue({
-      ...profileReview.profile,
+      ...reviewableDraft.profile,
       displayName: 'Avery K',
     });
-    const view = await render(
-      <ProfileOnboardingFlow
-        {...foundationProps}
-        initialUser={{ ...newUser, onboardingStatus: 'IN_PROGRESS', onboardingStep: 'REVIEW' }}
-        saveBirthDate={jest.fn()}
-        saveDisplayName={saveDisplayName}
-      />,
-    );
+    const view = await renderFlow({ initialUser: resumeAt('REVIEW'), saveDisplayName });
 
     await view.findByText(/Avery,/);
     await fireEvent.press(view.getByRole('button', { name: 'Edit name' }));

@@ -1,11 +1,13 @@
 import type { LocationUpdate } from '@pro-date/contracts';
-import { useState } from 'react';
+
 import { StyleSheet, View } from 'react-native';
 
 import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
+import { ErrorNote } from '../../components/error-note';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
-import { OnboardingStepLayout } from './onboarding-step-layout';
+import { OnboardingStepLayout, StepHeading } from './onboarding-step-layout';
+import { useStepSave } from './use-step-save';
 
 interface LocationScreenProps {
   captureLocation: () => Promise<LocationUpdate>;
@@ -14,35 +16,14 @@ interface LocationScreenProps {
 }
 
 export function LocationScreen({ captureLocation, onBack, onSave }: LocationScreenProps) {
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-
-  const save = async () => {
-    if (isSaving) return;
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      const location = await captureLocation();
-      await onSave(location);
-    } catch (error: unknown) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Couldn’t save your discovery area.',
-      );
-      setIsSaving(false);
-    }
-  };
+  const { errorMessage, isSaving, save } = useStepSave('Couldn’t save your discovery area.');
 
   return (
     <OnboardingStepLayout
       current={5}
       footer={
         <>
-          {errorMessage === null ? null : (
-            <View accessible accessibilityRole="alert" style={styles.errorMessage}>
-              <AppText style={styles.errorText}>{errorMessage}</AppText>
-            </View>
-          )}
+          <ErrorNote message={errorMessage} />
           <AppText style={styles.syncText} variant="caption">
             Location access only while using the app
           </AppText>
@@ -51,17 +32,15 @@ export function LocationScreen({ captureLocation, onBack, onSave }: LocationScre
             disabled={isSaving}
             label={isSaving ? 'Locating…' : 'Use my location'}
             loading={isSaving}
-            onPress={() => void save()}
+            onPress={() => void save(async () => onSave(await captureLocation()))}
           />
         </>
       }
       onBack={isSaving ? undefined : onBack}
     >
-      <AppText variant="eyebrow">Discovery radius</AppText>
-      <AppText variant="display">Set your discovery area.</AppText>
-      <AppText style={styles.supportingText}>
+      <StepHeading eyebrow="Discovery radius" title="Set your discovery area.">
         Find people nearby. Your exact location is never shown on your profile.
-      </AppText>
+      </StepHeading>
 
       <View style={styles.privacyCard}>
         <PrivacyRow
@@ -94,14 +73,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
     height: 1,
   },
-  errorMessage: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
-  },
   privacyCard: {
     backgroundColor: colors.plumSoft,
     borderRadius: radii.md,
@@ -118,10 +89,6 @@ const styles = StyleSheet.create({
   },
   privacyRow: {
     gap: spacing.xs,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 350,
   },
   syncText: {
     color: colors.muted,

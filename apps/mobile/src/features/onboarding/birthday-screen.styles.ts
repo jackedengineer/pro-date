@@ -21,23 +21,10 @@ export const styles = StyleSheet.create({
     color: colors.plum,
     textAlign: 'center',
   },
-  errorMessage: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
-  },
   footer: {
     gap: spacing.md,
     marginTop: 'auto',
     paddingTop: spacing.xl,
-  },
-  header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
   },
   picker: {
     alignSelf: 'stretch',
@@ -65,9 +52,6 @@ export const styles = StyleSheet.create({
   privacyTitle: {
     color: colors.ink,
     fontFamily: typography.family.medium,
-  },
-  progress: {
-    flex: 1,
   },
   screen: {
     paddingHorizontal: spacing.lg,

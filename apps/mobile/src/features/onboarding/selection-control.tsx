@@ -1,9 +1,10 @@
-import { Pressable, StyleSheet, View } from 'react-native';
 import Check from 'lucide-react-native/icons/check';
-import { triggerFeedback } from '../../theme/feedback';
+import type { PropsWithChildren } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '../../components/app-text';
-import { colors, radii, spacing } from '../../theme/tokens';
+import { triggerFeedback } from '../../theme/feedback';
+import { colors, radii, spacing, typography } from '../../theme/tokens';
 
 interface SelectionControlProps {
   description?: string | undefined;
@@ -65,7 +66,24 @@ export function SelectionControl({
   );
 }
 
+export function ChoiceSection({ children, label }: PropsWithChildren<{ label: string }>) {
+  return (
+    <View style={styles.section}>
+      <AppText style={styles.sectionLabel} variant="caption">
+        {label}
+      </AppText>
+      {children}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  section: { gap: spacing.sm, marginTop: spacing.md },
+  sectionLabel: {
+    color: colors.ink,
+    fontFamily: typography.family.medium,
+    marginBottom: spacing.xs,
+  },
   square: { borderRadius: 7 },
   control: {
     alignItems: 'center',

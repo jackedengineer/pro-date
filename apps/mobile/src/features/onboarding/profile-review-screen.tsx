@@ -1,107 +1,57 @@
 import type { ProfileReview } from '@pro-date/contracts';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
 import { colors, radii, spacing } from '../../theme/tokens';
 import { OnboardingStepLayout } from './onboarding-step-layout';
+import type { EditableStep } from './profile-onboarding-flow';
 import { ProfilePreviewCard } from './profile-preview-card';
+import { useLoad } from './use-load';
 import { useSingleFlight } from './use-single-flight';
+import { useStepSave } from './use-step-save';
 
 interface ProfileReviewScreenProps {
   onDiscover?: (() => void) | undefined;
   loadProfileReview: () => Promise<ProfileReview>;
-  onEditBirthday: (profile: ProfileReview['profile']) => void;
-  onEditHeight: (profile: ProfileReview['profile']) => void;
-  onEditIdentity: (profile: ProfileReview['profile']) => void;
-  onEditLocation: (profile: ProfileReview['profile']) => void;
-  onEditName: (profile: ProfileReview['profile']) => void;
-  onEditPhotos: (profile: ProfileReview['profile']) => void;
-  onEditPreferences: (profile: ProfileReview['profile']) => void;
-  onEditPrompts: (profile: ProfileReview['profile']) => void;
+  onEdit: (step: EditableStep, profile: ProfileReview['profile']) => void;
   publishProfile: () => Promise<ProfileReview>;
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
 }
 
 export function ProfileReviewScreen({
   onDiscover,
   loadProfileReview,
-  onEditBirthday,
-  onEditHeight,
-  onEditIdentity,
-  onEditLocation,
-  onEditName,
-  onEditPhotos,
-  onEditPreferences,
-  onEditPrompts,
+  onEdit,
   publishProfile,
 }: ProfileReviewScreenProps) {
-  const [review, setReview] = useState<ProfileReview | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isPublishing, setIsPublishing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [publishError, setPublishError] = useState<string | null>(null);
-  const [isReviewingPublished, setIsReviewingPublished] = useState(false);
-
-  const reload = useCallback(async () => {
-    setLoadError(null);
-    setIsLoading(true);
-
-    try {
-      setReview(await loadProfileReview());
-    } catch (error: unknown) {
-      setLoadError(errorMessage(error, 'Couldn’t load your profile review.'));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadProfileReview]);
+  const {
+    data: review,
+    isLoading,
+    loadError,
+    refresh: reload,
+    setData: setReview,
+  } = useLoad(loadProfileReview, null, 'Couldn’t load your profile review.');
   // Repeated Retry taps share one request instead of sending one each.
   const refresh = useSingleFlight(reload);
+  const {
+    errorMessage,
+    isSaving: isPublishing,
+    save,
+    setIsSaving: setIsPublishing,
+  } = useStepSave('Couldn’t publish your profile.');
+  const [isReviewingPublished, setIsReviewingPublished] = useState(false);
 
-  useEffect(() => {
-    let isActive = true;
-
-    void loadProfileReview()
-      .then((loadedReview) => {
-        if (isActive) setReview(loadedReview);
-      })
-      .catch((error: unknown) => {
-        if (isActive) {
-          setLoadError(errorMessage(error, 'Couldn’t load your profile review.'));
-        }
-      })
-      .finally(() => {
-        if (isActive) setIsLoading(false);
-      });
-
-    return () => {
-      isActive = false;
-    };
-  }, [loadProfileReview]);
-
-  const publish = async () => {
-    if (review === null || review.missingSections.length > 0 || isPublishing) return;
-
-    setPublishError(null);
-    setIsPublishing(true);
-
-    try {
+  const publish = () =>
+    save(async () => {
       setReview(await publishProfile());
       setIsReviewingPublished(false);
       setIsPublishing(false);
-    } catch (error: unknown) {
-      setPublishError(errorMessage(error, 'Couldn’t publish your profile.'));
-      setIsPublishing(false);
-    }
-  };
+    });
 
   if (
-    review?.publishedAt !== null &&
-    review?.publishedAt !== undefined &&
+    review !== null &&
+    review.publishedAt !== null &&
     !isReviewingPublished &&
     review.missingSections.length === 0
   ) {
@@ -136,9 +86,9 @@ export function ProfileReviewScreen({
       footer={
         review === null || loadError !== null ? null : (
           <View style={styles.footer}>
-            {publishError === null ? null : (
+            {errorMessage === null ? null : (
               <View accessibilityRole="alert" accessible style={styles.errorCard}>
-                <AppText style={styles.errorText}>{publishError}</AppText>
+                <AppText style={styles.errorText}>{errorMessage}</AppText>
               </View>
             )}
             <AppText style={styles.privacyNote} variant="caption">
@@ -189,17 +139,7 @@ export function ProfileReviewScreen({
               </AppText>
             </View>
           )}
-          <ProfilePreviewCard
-            onEditBirthday={() => onEditBirthday(review.profile)}
-            onEditHeight={() => onEditHeight(review.profile)}
-            onEditIdentity={() => onEditIdentity(review.profile)}
-            onEditLocation={() => onEditLocation(review.profile)}
-            onEditName={() => onEditName(review.profile)}
-            onEditPhotos={() => onEditPhotos(review.profile)}
-            onEditPreferences={() => onEditPreferences(review.profile)}
-            onEditPrompts={() => onEditPrompts(review.profile)}
-            review={review}
-          />
+          <ProfilePreviewCard onEdit={(step) => onEdit(step, review.profile)} review={review} />
         </>
       )}
     </OnboardingStepLayout>

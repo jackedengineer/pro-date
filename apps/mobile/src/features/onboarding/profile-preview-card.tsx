@@ -7,21 +7,15 @@ import { Image } from 'expo-image';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Pencil from 'lucide-react-native/icons/pencil';
 import { useState } from 'react';
-import { useReducedMotionPreference } from '../../theme/motion';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
 import { AppText } from '../../components/app-text';
+import { useReducedMotionPreference } from '../../theme/motion';
 import { colors, hairline, radii, spacing, typography } from '../../theme/tokens';
+import type { EditableStep } from './profile-onboarding-flow';
 
 interface ProfilePreviewCardProps {
-  onEditBirthday: () => void;
-  onEditIdentity: () => void;
-  onEditHeight: () => void;
-  onEditLocation: () => void;
-  onEditName: () => void;
-  onEditPhotos: () => void;
-  onEditPreferences: () => void;
-  onEditPrompts: () => void;
+  onEdit: (step: EditableStep) => void;
   review: ProfileReview;
 }
 
@@ -47,28 +41,23 @@ export function calculateAge(birthDate: string): number {
   return age;
 }
 
-/** One editable fact: what it is, what it says now, and a tap to change it. */
-function EditRow({
-  label,
-  value,
-  note,
-  editLabel,
-  onPress,
-  last = false,
-}: {
+interface EditRowProps {
   label: string;
-  value: string;
-  note?: string | undefined;
-  editLabel: string;
-  onPress: () => void;
   last?: boolean;
-}) {
+  note?: string | undefined;
+  onEdit: (step: EditableStep) => void;
+  step: EditableStep;
+  value: string;
+}
+
+/** One editable fact: what it is, what it says now, and a tap to change it. */
+function EditRow({ label, last = false, note, onEdit, step, value }: EditRowProps) {
   return (
     <Pressable
-      accessibilityLabel={`Edit ${editLabel}`}
+      accessibilityLabel={`Edit ${step}`}
       accessibilityHint={`${label}: ${value}`}
       accessibilityRole="button"
-      onPress={onPress}
+      onPress={() => onEdit(step)}
       style={({ pressed }) => [styles.row, !last && styles.rowDivider, pressed && styles.pressed]}
     >
       <View style={styles.rowText}>
@@ -85,60 +74,67 @@ function EditRow({
   );
 }
 
-function EditBadge() {
+function EditHint({ style }: { style?: ViewStyle }) {
   return (
-    <View style={styles.editBadge}>
+    <View style={[styles.editHint, style]}>
       <Pencil size={14} color={colors.plum} />
-      <AppText style={styles.editBadgeText} variant="caption">
+      <AppText style={styles.editHintText} variant="caption">
         Edit
       </AppText>
     </View>
   );
 }
 
+function ProfilePhoto({ label, testID, uri }: { label: string; testID?: string; uri: string }) {
+  const reducedMotion = useReducedMotionPreference();
+  return (
+    <Image
+      accessibilityIgnoresInvertColors
+      accessibilityLabel={label}
+      cachePolicy="memory-disk"
+      contentFit="cover"
+      contentPosition="center"
+      source={{ uri }}
+      style={StyleSheet.absoluteFill}
+      testID={testID}
+      transition={reducedMotion ? 0 : 180}
+    />
+  );
+}
+
+const shown = (details: (string | null)[]) =>
+  details.filter((detail): detail is string => detail !== null);
+
 /**
  * The member's profile as a set of things they can change. Every part is its own target: tap
  * the photos, a detail or the answers to edit that part.
  */
-export function ProfilePreviewCard({
-  onEditBirthday,
-  onEditIdentity,
-  onEditHeight,
-  onEditLocation,
-  onEditName,
-  onEditPhotos,
-  onEditPreferences,
-  onEditPrompts,
-  review,
-}: ProfilePreviewCardProps) {
-  const reducedMotion = useReducedMotionPreference();
+export function ProfilePreviewCard({ onEdit, review }: ProfilePreviewCardProps) {
   const { width: viewportWidth } = useWindowDimensions();
   const [galleryWidth, setGalleryWidth] = useState<number | null>(null);
   const availableWidth = galleryWidth ?? viewportWidth - spacing.lg * 2;
   const thumbnailWidth = Math.max(0, (availableWidth - spacing.sm) / 2);
   const { profile } = review;
   const leadPhoto = review.photos[0];
-  const identity = [profile.genderIdentity, profile.pronouns].filter(
-    (detail): detail is string => detail !== null,
-  );
-  const hiddenIdentity = [
+  const age = profile.birthDate === null ? null : calculateAge(profile.birthDate);
+  const height = profile.heightCm === null ? null : `${profile.heightCm} cm`;
+  const identity = shown([profile.genderIdentity, profile.pronouns]);
+  const hiddenIdentity = shown([
     profile.genderIdentity !== null && !profile.isGenderVisible ? 'gender' : null,
     profile.pronouns !== null && !profile.arePronounsVisible ? 'pronouns' : null,
-  ].filter((detail): detail is string => detail !== null);
-
-  const visibleDetails = [
+  ]);
+  const visibleDetails = shown([
     profile.isGenderVisible ? profile.genderIdentity : null,
     profile.arePronounsVisible ? profile.pronouns : null,
-    profile.isHeightVisible && profile.heightCm !== null ? `${profile.heightCm} cm` : null,
-  ].filter((detail): detail is string => detail !== null);
+    profile.isHeightVisible ? height : null,
+  ]);
 
   return (
     <View style={styles.card}>
       {/* What other people see first: the name, the age, and only the details left visible. */}
       <View style={styles.summary}>
         <AppText variant="display">
-          {profile.displayName ?? 'You'},{' '}
-          {profile.birthDate === null ? '—' : calculateAge(profile.birthDate)}
+          {profile.displayName ?? 'You'}, {age ?? '—'}
         </AppText>
         <View style={styles.detailRow} testID="review-visible-details">
           {visibleDetails.map((detail) => (
@@ -158,7 +154,7 @@ export function ProfilePreviewCard({
       <Pressable
         accessibilityLabel="Edit photos"
         accessibilityRole="button"
-        onPress={onEditPhotos}
+        onPress={() => onEdit('photos')}
         style={({ pressed }) => [styles.photos, pressed && styles.dimmed]}
       >
         {leadPhoto === undefined ? (
@@ -167,18 +163,12 @@ export function ProfilePreviewCard({
           </View>
         ) : (
           <View style={styles.leadPhotoFrame}>
-            <Image
-              accessibilityIgnoresInvertColors
-              accessibilityLabel="Lead profile photo preview"
-              cachePolicy="memory-disk"
-              contentFit="cover"
-              contentPosition="center"
-              source={{ uri: leadPhoto.deliveryUrl }}
-              style={StyleSheet.absoluteFill}
+            <ProfilePhoto
+              label="Lead profile photo preview"
               testID="review-lead-photo"
-              transition={reducedMotion ? 0 : 180}
+              uri={leadPhoto.deliveryUrl}
             />
-            <EditBadge />
+            <EditHint style={styles.editBadge} />
           </View>
         )}
         <View
@@ -192,16 +182,7 @@ export function ProfilePreviewCard({
               style={[styles.thumbnail, { width: thumbnailWidth, height: thumbnailWidth * 1.25 }]}
               testID={`review-photo-frame-${index + 1}`}
             >
-              <Image
-                accessibilityIgnoresInvertColors
-                accessibilityLabel={`Profile photo ${index + 2} preview`}
-                cachePolicy="memory-disk"
-                contentFit="cover"
-                contentPosition="center"
-                source={{ uri: photo.deliveryUrl }}
-                style={StyleSheet.absoluteFill}
-                transition={reducedMotion ? 0 : 180}
-              />
+              <ProfilePhoto label={`Profile photo ${index + 2} preview`} uri={photo.deliveryUrl} />
             </View>
           ))}
         </View>
@@ -214,26 +195,22 @@ export function ProfilePreviewCard({
         <EditRow
           label="Name"
           value={profile.displayName ?? 'Add your name'}
-          editLabel="name"
-          onPress={onEditName}
+          onEdit={onEdit}
+          step="name"
         />
         <EditRow
           label="Age"
-          value={
-            profile.birthDate === null
-              ? 'Add your birthday'
-              : calculateAge(profile.birthDate).toString()
-          }
+          value={age?.toString() ?? 'Add your birthday'}
           note="Your birthday itself stays private."
-          editLabel="birthday"
-          onPress={onEditBirthday}
+          onEdit={onEdit}
+          step="birthday"
         />
         <EditRow
           label="Location"
           value={profile.locationLabel ?? 'Add your location'}
           note="Your exact location stays private."
-          editLabel="location"
-          onPress={onEditLocation}
+          onEdit={onEdit}
+          step="location"
         />
         <EditRow
           label="Gender and pronouns"
@@ -243,19 +220,15 @@ export function ProfilePreviewCard({
               ? undefined
               : `Your ${hiddenIdentity.join(' and ')} ${hiddenIdentity.length === 1 ? 'is' : 'are'} hidden on your profile.`
           }
-          editLabel="identity"
-          onPress={onEditIdentity}
+          onEdit={onEdit}
+          step="identity"
         />
         <EditRow
           label="Height"
-          value={profile.heightCm === null ? 'Add your height' : `${profile.heightCm} cm`}
-          note={
-            profile.heightCm !== null && !profile.isHeightVisible
-              ? 'Hidden on your profile.'
-              : undefined
-          }
-          editLabel="height"
-          onPress={onEditHeight}
+          value={height ?? 'Add your height'}
+          note={height !== null && !profile.isHeightVisible ? 'Hidden on your profile.' : undefined}
+          onEdit={onEdit}
+          step="height"
         />
         <EditRow
           label="Looking for"
@@ -264,25 +237,20 @@ export function ProfilePreviewCard({
               ? 'Add what you’re looking for'
               : intentLabels[profile.relationshipIntent]
           }
-          editLabel="preferences"
-          onPress={onEditPreferences}
+          onEdit={onEdit}
+          step="preferences"
           last
         />
       </View>
 
       <View style={styles.sectionHeader}>
         <AppText variant="headline">Conversation starters</AppText>
-        <View style={styles.editHint}>
-          <Pencil size={14} color={colors.plum} />
-          <AppText style={styles.editBadgeText} variant="caption">
-            Edit
-          </AppText>
-        </View>
+        <EditHint />
       </View>
       <Pressable
         accessibilityLabel="Edit prompts"
         accessibilityRole="button"
-        onPress={onEditPrompts}
+        onPress={() => onEdit('prompts')}
         style={({ pressed }) => [styles.prompts, pressed && styles.dimmed]}
       >
         {review.prompts.length === 0 ? (
@@ -321,18 +289,15 @@ const styles = StyleSheet.create({
   summary: { gap: spacing.sm },
   dimmed: { opacity: 0.85 },
   editBadge: {
-    alignItems: 'center',
     backgroundColor: colors.surface,
     borderRadius: radii.pill,
-    flexDirection: 'row',
-    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
     position: 'absolute',
     right: spacing.md,
     top: spacing.md,
   },
-  editBadgeText: { color: colors.plum, fontFamily: typography.family.medium },
+  editHintText: { color: colors.plum, fontFamily: typography.family.medium },
   editHint: { alignItems: 'center', flexDirection: 'row', gap: 6 },
   emptyPhoto: { alignItems: 'center', justifyContent: 'center' },
   leadPhotoFrame: {

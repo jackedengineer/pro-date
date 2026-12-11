@@ -1,15 +1,15 @@
 import { DateTimePicker as ExpoDateTimePicker } from '@expo/ui/community/datetime-picker';
 import { useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
-import { IconButton } from '../../components/icon-button';
 
-import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
+import { ErrorNote } from '../../components/error-note';
 import { Screen } from '../../components/screen';
 import { colors } from '../../theme/tokens';
 import { styles } from './birthday-screen.styles';
-import { useStepAction, useStepBack } from './onboarding-mode';
-import { OnboardingProgress } from './onboarding-progress';
+import { StepHeader } from './onboarding-step-layout';
+import { ProfileStepFooter } from './profile-step-footer';
+import { useStepSave } from './use-step-save';
 
 interface BirthdayScreenProps {
   initialValue?: string | undefined;
@@ -57,49 +57,22 @@ export function BirthdayScreen({
   onSave,
   today = new Date(),
 }: BirthdayScreenProps) {
-  const action = useStepAction('Save birthday and continue');
-  const back = useStepBack('Back to name');
   const [birthDate, setBirthDate] = useState(() =>
     initialValue === undefined ? subtractCalendarYears(today, 25) : fromCalendarDate(initialValue),
   );
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [hasSelectedDate, setHasSelectedDate] = useState(initialValue !== undefined);
   const [isPickerVisible, setIsPickerVisible] = useState(Platform.OS === 'ios');
-  const [isSaving, setIsSaving] = useState(false);
+  const { errorMessage, isSaving, save, setErrorMessage, setIsSaving } = useStepSave(
+    'Couldn’t save your birthday. Try again.',
+  );
   const formattedBirthDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' }).format(
     birthDate,
   );
 
-  const save = async () => {
-    if (isSaving || !hasSelectedDate) {
-      return;
-    }
-
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      await onSave(toCalendarDate(birthDate));
-    } catch (error: unknown) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Couldn’t save your birthday. Try again.',
-      );
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   return (
     <Screen style={styles.screen}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          {onBack === undefined ? null : (
-            <IconButton label={back.label} icon={back.icon} onPress={onBack} disabled={isSaving} />
-          )}
-          <View style={styles.progress}>
-            <OnboardingProgress current={2} total={9} />
-          </View>
-        </View>
+        <StepHeader backLabel="Back to name" current={2} disabled={isSaving} onBack={onBack} />
 
         <View style={styles.content}>
           <AppText variant="eyebrow">The basics</AppText>
@@ -167,20 +140,21 @@ export function BirthdayScreen({
             )}
           </View>
 
-          {errorMessage === null ? null : (
-            <View accessible accessibilityRole="alert" style={styles.errorMessage}>
-              <AppText style={styles.errorText}>{errorMessage}</AppText>
-            </View>
-          )}
+          <ErrorNote message={errorMessage} />
         </View>
 
         <View style={styles.footer}>
-          <AppButton
-            accessibilityLabel={isSaving ? 'Saving birthday' : action.accessibilityLabel}
-            disabled={!hasSelectedDate || isSaving}
-            label={isSaving ? 'Saving…' : action.label}
-            loading={isSaving}
-            onPress={() => void save()}
+          <ProfileStepFooter
+            accessibilityLabel="Save birthday and continue"
+            disabled={!hasSelectedDate}
+            isSaving={isSaving}
+            onPress={() =>
+              void save(async () => {
+                await onSave(toCalendarDate(birthDate));
+                setIsSaving(false);
+              })
+            }
+            savingLabel="Saving birthday"
           />
         </View>
       </ScrollView>

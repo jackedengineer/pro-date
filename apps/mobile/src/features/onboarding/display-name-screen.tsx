@@ -1,16 +1,16 @@
 import { displayNameSchema } from '@pro-date/contracts';
 import { useState } from 'react';
 import { Keyboard, TextInput, View } from 'react-native';
-import { FormScrollView } from '../../components/form-scroll-view';
-import { IconButton } from '../../components/icon-button';
 
-import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
+import { ErrorNote } from '../../components/error-note';
+import { FormScrollView } from '../../components/form-scroll-view';
 import { Screen } from '../../components/screen';
 import { colors } from '../../theme/tokens';
 import { styles } from './display-name-screen.styles';
-import { useStepAction, useStepBack } from './onboarding-mode';
-import { OnboardingProgress } from './onboarding-progress';
+import { StepHeader } from './onboarding-step-layout';
+import { ProfileStepFooter } from './profile-step-footer';
+import { useStepSave } from './use-step-save';
 
 interface DisplayNameScreenProps {
   initialValue?: string | undefined;
@@ -19,18 +19,14 @@ interface DisplayNameScreenProps {
 }
 
 export function DisplayNameScreen({ initialValue, onBack, onSave }: DisplayNameScreenProps) {
-  const action = useStepAction('Save and continue');
-  const back = useStepBack('Back to profile introduction');
   const [displayName, setDisplayName] = useState(initialValue ?? '');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const { errorMessage, isSaving, save, setErrorMessage } = useStepSave(
+    'Couldn’t save your profile. Try again.',
+  );
 
-  const save = async () => {
-    if (isSaving) {
-      return;
-    }
-
+  const submit = () => {
+    if (isSaving) return;
     const result = displayNameSchema.safeParse(displayName);
 
     if (!result.success) {
@@ -39,39 +35,28 @@ export function DisplayNameScreen({ initialValue, onBack, onSave }: DisplayNameS
     }
 
     Keyboard.dismiss();
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      await onSave(result.data);
-    } catch (error: unknown) {
-      setErrorMessage(
-        error instanceof Error ? error.message : 'Couldn’t save your profile. Try again.',
-      );
-      setIsSaving(false);
-    }
+    void save(() => onSave(result.data));
   };
 
   return (
     <Screen style={styles.screen}>
       <FormScrollView
-        contentContainerStyle={styles.scrollContent}
         footer={
-          <AppButton
-            accessibilityLabel={isSaving ? 'Saving name' : action.accessibilityLabel}
-            disabled={displayName.trim().length === 0 || isSaving}
-            label={isSaving ? 'Saving…' : action.label}
-            loading={isSaving}
-            onPress={() => void save()}
+          <ProfileStepFooter
+            accessibilityLabel="Save and continue"
+            disabled={displayName.trim().length === 0}
+            isSaving={isSaving}
+            onPress={submit}
+            savingLabel="Saving name"
           />
         }
       >
-        <View style={styles.header}>
-          <IconButton label={back.label} icon={back.icon} onPress={onBack} disabled={isSaving} />
-          <View style={styles.progress}>
-            <OnboardingProgress current={1} total={9} />
-          </View>
-        </View>
+        <StepHeader
+          backLabel="Back to profile introduction"
+          current={1}
+          disabled={isSaving}
+          onBack={onBack}
+        />
 
         <View style={styles.content}>
           <AppText variant="eyebrow">The basics</AppText>
@@ -98,7 +83,7 @@ export function DisplayNameScreen({ initialValue, onBack, onSave }: DisplayNameS
                 setErrorMessage(null);
               }}
               onFocus={() => setIsFocused(true)}
-              onSubmitEditing={() => void save()}
+              onSubmitEditing={submit}
               placeholder="Ada"
               placeholderTextColor={colors.muted}
               returnKeyType="done"
@@ -116,11 +101,7 @@ export function DisplayNameScreen({ initialValue, onBack, onSave }: DisplayNameS
                 {displayName.length}/40
               </AppText>
             </View>
-            {errorMessage === null ? null : (
-              <View accessible accessibilityRole="alert" style={styles.errorMessage}>
-                <AppText style={styles.errorText}>{errorMessage}</AppText>
-              </View>
-            )}
+            <ErrorNote message={errorMessage} />
           </View>
         </View>
       </FormScrollView>

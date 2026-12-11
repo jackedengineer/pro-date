@@ -1,12 +1,14 @@
 import { Host, Picker } from '@expo/ui';
 import type { HeightUpdate } from '@pro-date/contracts';
 import { useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '../../components/app-text';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
-import { OnboardingStepLayout } from './onboarding-step-layout';
+import { OnboardingStepLayout, StepHeading } from './onboarding-step-layout';
 import { ProfileStepFooter } from './profile-step-footer';
+import { useStepSave } from './use-step-save';
+import { VisibilityRow } from './visibility-row';
 
 const minimumHeightCm = 120;
 const maximumHeightCm = 230;
@@ -32,21 +34,7 @@ export function formatHeight(centimeters: number): string {
 export function HeightScreen({ initialValue, onBack, onSave }: HeightScreenProps) {
   const [centimeters, setCentimeters] = useState(initialValue?.centimeters ?? 170);
   const [isVisible, setIsVisible] = useState(initialValue?.isVisible ?? true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-
-  const save = async () => {
-    if (isSaving) return;
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      await onSave({ centimeters, isVisible });
-    } catch (error: unknown) {
-      setErrorMessage(error instanceof Error ? error.message : 'Couldn’t save your height.');
-      setIsSaving(false);
-    }
-  };
+  const { errorMessage, isSaving, save } = useStepSave('Couldn’t save your height.');
 
   return (
     <OnboardingStepLayout
@@ -54,19 +42,16 @@ export function HeightScreen({ initialValue, onBack, onSave }: HeightScreenProps
       footer={
         <ProfileStepFooter
           accessibilityLabel="Save height and continue"
-          disabled={false}
           errorMessage={errorMessage}
           isSaving={isSaving}
-          onPress={() => void save()}
+          onPress={() => void save(() => onSave({ centimeters, isVisible }))}
         />
       }
       onBack={isSaving ? undefined : onBack}
     >
-      <AppText variant="eyebrow">The details</AppText>
-      <AppText variant="display">Add your height.</AppText>
-      <AppText style={styles.supportingText}>
+      <StepHeading eyebrow="The details" title="Add your height.">
         One more detail about you. Choose whether it appears on your profile below.
-      </AppText>
+      </StepHeading>
 
       <View style={styles.pickerCard}>
         <AppText style={styles.heightValue} variant="title">
@@ -87,23 +72,19 @@ export function HeightScreen({ initialValue, onBack, onSave }: HeightScreenProps
         </Host>
       </View>
 
-      <View style={styles.visibilityRow}>
+      <VisibilityRow
+        disabled={isSaving}
+        label="Show my height on my profile"
+        onValueChange={setIsVisible}
+        value={isVisible}
+      >
         <View style={styles.visibilityCopy}>
           <AppText style={styles.visibilityLabel}>Show height on my profile</AppText>
           <AppText style={styles.visibilityDescription} variant="caption">
             You can keep it private and still continue.
           </AppText>
         </View>
-        <Switch
-          accessibilityLabel="Show my height on my profile"
-          disabled={isSaving}
-          onValueChange={setIsVisible}
-          style={styles.switch}
-          thumbColor={colors.surface}
-          trackColor={{ false: colors.border, true: colors.plum }}
-          value={isVisible}
-        />
-      </View>
+      </VisibilityRow>
     </OnboardingStepLayout>
   );
 }
@@ -126,14 +107,6 @@ const styles = StyleSheet.create({
     height: 184,
     width: '100%',
   },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 350,
-  },
-  switch: {
-    alignSelf: 'center',
-    flexShrink: 0,
-  },
   visibilityCopy: {
     flex: 1,
     gap: spacing.xs,
@@ -143,14 +116,5 @@ const styles = StyleSheet.create({
   },
   visibilityLabel: {
     fontFamily: typography.family.medium,
-  },
-  visibilityRow: {
-    alignItems: 'center',
-    backgroundColor: colors.plumSoft,
-    borderRadius: radii.md,
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-    padding: spacing.md,
   },
 });

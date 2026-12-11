@@ -1,30 +1,15 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
-import type { ProfileOnboardingFlowProps } from '../onboarding/profile-onboarding-flow';
+import type { ProfileActions } from '../../auth/use-profile-actions';
 import { ProfileEditFlow } from './profile-edit-flow';
-import { publishedReview } from './profile-test-fixtures';
+import { mockProfileActions, publishedReview } from './profile-test-fixtures';
 
-function actions(overrides: Partial<ProfileOnboardingFlowProps> = {}) {
-  return {
-    captureLocation: jest.fn(),
-    completePhotos: jest.fn(),
-    completePrompts: jest.fn(),
-    loadPhotos: jest.fn(),
+const actions = (overrides: Partial<ProfileActions> = {}) =>
+  mockProfileActions({
     loadProfileReview: jest.fn().mockResolvedValue(publishedReview),
-    loadPrompts: jest.fn(),
-    pickPhoto: jest.fn(),
-    publishProfile: jest.fn(),
-    removePhoto: jest.fn(),
-    saveBirthDate: jest.fn(),
     saveDisplayName: jest.fn().mockResolvedValue(publishedReview.profile),
-    saveHeight: jest.fn(),
-    saveIdentity: jest.fn(),
-    saveLocation: jest.fn(),
-    savePreferences: jest.fn(),
-    uploadPhoto: jest.fn(),
     ...overrides,
-  } satisfies Omit<ProfileOnboardingFlowProps, 'initialUser' | 'edit'>;
-}
+  });
 
 describe('ProfileEditFlow', () => {
   it('opens one step on its own, pre-filled, and saves without publishing again', async () => {

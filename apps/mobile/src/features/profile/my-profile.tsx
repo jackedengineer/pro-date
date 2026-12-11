@@ -1,7 +1,8 @@
 import type { DiscoveryProfile, ProfileReview } from '@pro-date/contracts';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 
+import { errorText } from '../../api/error-text';
 import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
 import { LegalLinkList } from '../../components/legal-links';
@@ -76,8 +77,7 @@ export function MyProfile({
         setError(null);
       })
       .catch((failure: unknown) => {
-        if (active)
-          setError(failure instanceof Error ? failure.message : 'Couldn’t load your profile.');
+        if (active) setError(errorText(failure, 'Couldn’t load your profile.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -87,7 +87,6 @@ export function MyProfile({
     };
   }, [loadProfileReview, reloadKey, attempt]);
 
-  const edit = useCallback((step: EditableStep) => () => onEdit(step), [onEdit]);
   const preview = review === null ? null : asDiscoveryProfile(review);
   const live =
     review !== null && review.publishedAt !== null && review.missingSections.length === 0;
@@ -150,17 +149,7 @@ export function MyProfile({
               <AppText variant="caption">
                 Tap anything to change it. Changes save straight to your profile.
               </AppText>
-              <ProfilePreviewCard
-                review={review}
-                onEditBirthday={edit('birthday')}
-                onEditHeight={edit('height')}
-                onEditIdentity={edit('identity')}
-                onEditLocation={edit('location')}
-                onEditName={edit('name')}
-                onEditPhotos={edit('photos')}
-                onEditPreferences={edit('preferences')}
-                onEditPrompts={edit('prompts')}
-              />
+              <ProfilePreviewCard onEdit={onEdit} review={review} />
             </>
           )}
         </>

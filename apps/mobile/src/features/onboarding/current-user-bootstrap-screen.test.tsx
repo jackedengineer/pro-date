@@ -1,30 +1,12 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
+import { mockProfileActions } from '../profile/profile-test-fixtures';
 import { CurrentUserBootstrapScreen } from './current-user-bootstrap-screen';
 
 const currentUser = {
   id: '729438da-99b3-4d3d-b566-bfe94401829b',
   onboardingStep: 'NAME' as const,
   onboardingStatus: 'NOT_STARTED' as const,
-};
-
-const profileActions = {
-  captureLocation: jest.fn(),
-  completePhotos: jest.fn(),
-  completePrompts: jest.fn(),
-  loadPhotos: jest.fn().mockResolvedValue([]),
-  loadProfileReview: jest.fn(),
-  loadPrompts: jest.fn().mockResolvedValue([]),
-  pickPhoto: jest.fn(),
-  publishProfile: jest.fn(),
-  removePhoto: jest.fn(),
-  saveBirthDate: jest.fn(),
-  saveDisplayName: jest.fn(),
-  saveHeight: jest.fn(),
-  saveIdentity: jest.fn(),
-  saveLocation: jest.fn(),
-  savePreferences: jest.fn(),
-  uploadPhoto: jest.fn(),
 };
 
 describe('CurrentUserBootstrapScreen', () => {
@@ -37,7 +19,7 @@ describe('CurrentUserBootstrapScreen', () => {
         }),
     );
     const view = await render(
-      <CurrentUserBootstrapScreen {...profileActions} bootstrap={bootstrap} />,
+      <CurrentUserBootstrapScreen {...mockProfileActions()} bootstrap={bootstrap} />,
     );
 
     expect(view.getByText('Preparing your profile')).toBeTruthy();
@@ -54,7 +36,7 @@ describe('CurrentUserBootstrapScreen', () => {
       .mockRejectedValueOnce(new Error('The API is temporarily unavailable.'))
       .mockResolvedValueOnce(currentUser);
     const view = await render(
-      <CurrentUserBootstrapScreen {...profileActions} bootstrap={bootstrap} />,
+      <CurrentUserBootstrapScreen {...mockProfileActions()} bootstrap={bootstrap} />,
     );
 
     await waitFor(() => expect(view.getByText('The API is temporarily unavailable.')).toBeTruthy());

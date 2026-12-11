@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { errorText } from '../../api/error-text';
 import type { CurrentUser } from '../../api/current-user';
 import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
@@ -37,8 +38,7 @@ export function CurrentUserBootstrapScreen({
       .catch((error: unknown) => {
         if (isActive) {
           setState({
-            message:
-              error instanceof Error ? error.message : 'Couldn’t prepare your profile. Try again.',
+            message: errorText(error, 'Couldn’t prepare your profile. Try again.'),
             status: 'error',
           });
         }

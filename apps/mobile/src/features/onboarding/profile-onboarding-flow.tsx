@@ -1,19 +1,8 @@
-import type {
-  HeightUpdate,
-  IdentityUpdate,
-  LocationUpdate,
-  PreferencesUpdate,
-  ProfilePhoto,
-  ProfilePromptAnswer,
-  ProfilePromptAnswerInput,
-  ProfileReview,
-} from '@pro-date/contracts';
 import { useState } from 'react';
 
 import type { CurrentUser } from '../../api/current-user';
 import type { ProfileCheckpoint } from '../../api/profile';
-import type { CompletedProfilePhotos, LocalProfilePhoto } from '../../api/profile-photos';
-import type { CompletedProfilePrompts } from '../../api/profile-prompts';
+import type { ProfileActions } from '../../auth/use-profile-actions';
 import { BirthdayScreen } from './birthday-screen';
 import { DisplayNameScreen } from './display-name-screen';
 import { HeightScreen } from './height-screen';
@@ -25,43 +14,16 @@ import { ProfilePhotosScreen } from './profile-photos-screen';
 import { ProfilePromptsScreen } from './profile-prompts-screen';
 import { ProfileReviewScreen } from './profile-review-screen';
 
-export interface ProfileOnboardingFlowProps {
+export interface ProfileOnboardingFlowProps extends ProfileActions {
   onDiscover?: (() => void) | undefined;
-  captureLocation: () => Promise<LocationUpdate>;
-  completePhotos: (photoIds: string[]) => Promise<CompletedProfilePhotos>;
-  completePrompts: (prompts: ProfilePromptAnswerInput[]) => Promise<CompletedProfilePrompts>;
   /** Where setup resumes. Omitted when a single step is opened for editing. */
   initialUser?: CurrentUser;
   /** Opens one step on its own, pre-filled, and reports when the member is finished with it. */
   edit?: { step: EditableStep; profile: ProfileCheckpoint; onDone: () => void };
-  loadPhotos: () => Promise<ProfilePhoto[]>;
-  loadProfileReview: () => Promise<ProfileReview>;
-  loadPrompts: () => Promise<ProfilePromptAnswer[]>;
-  pickPhoto: () => Promise<LocalProfilePhoto | null>;
-  removePhoto: (photoId: string) => Promise<ProfilePhoto[]>;
-  publishProfile: () => Promise<ProfileReview>;
-  saveBirthDate: (birthDate: string) => Promise<ProfileCheckpoint>;
-  saveDisplayName: (displayName: string) => Promise<ProfileCheckpoint>;
-  saveHeight: (height: HeightUpdate) => Promise<ProfileCheckpoint>;
-  saveIdentity: (identity: IdentityUpdate) => Promise<ProfileCheckpoint>;
-  saveLocation: (location: LocationUpdate) => Promise<ProfileCheckpoint>;
-  savePreferences: (preferences: PreferencesUpdate) => Promise<ProfileCheckpoint>;
-  uploadPhoto: (photo: LocalProfilePhoto, position: number) => Promise<ProfilePhoto[]>;
 }
 
-type VisibleStep =
-  | 'birthday'
-  | 'height'
-  | 'identity'
-  | 'intro'
-  | 'location'
-  | 'name'
-  | 'photos'
-  | 'prompts'
-  | 'preferences'
-  | 'review';
-export type EditableStep = Exclude<VisibleStep, 'intro' | 'review'>;
-export const EDITABLE_STEPS: readonly EditableStep[] = [
+/** The steps in the order setup asks for them. */
+export const EDITABLE_STEPS = [
   'name',
   'birthday',
   'identity',
@@ -70,280 +32,170 @@ export const EDITABLE_STEPS: readonly EditableStep[] = [
   'height',
   'photos',
   'prompts',
-];
+] as const;
+const ALL_STEPS = ['intro', ...EDITABLE_STEPS, 'review'] as const;
+export type EditableStep = (typeof EDITABLE_STEPS)[number];
+type VisibleStep = (typeof ALL_STEPS)[number];
 
-function getInitialVisibleStep(user: CurrentUser): VisibleStep {
-  if (user.onboardingStatus === 'NOT_STARTED') {
-    return 'intro';
-  }
+const checkpointSteps: Record<CurrentUser['onboardingStep'], VisibleStep> = {
+  BIRTHDAY: 'birthday',
+  COMPLETE: 'review',
+  DETAILS: 'height',
+  IDENTITY: 'identity',
+  LOCATION: 'location',
+  NAME: 'name',
+  PHOTOS: 'photos',
+  PREFERENCES: 'preferences',
+  PROMPTS: 'prompts',
+  REVIEW: 'review',
+};
 
-  if (user.onboardingStep === 'NAME') {
-    return 'name';
-  }
-
-  const checkpointSteps: Record<CurrentUser['onboardingStep'], VisibleStep> = {
-    BIRTHDAY: 'birthday',
-    COMPLETE: 'review',
-    DETAILS: 'height',
-    IDENTITY: 'identity',
-    LOCATION: 'location',
-    NAME: 'name',
-    PHOTOS: 'photos',
-    PREFERENCES: 'preferences',
-    PROMPTS: 'prompts',
-    REVIEW: 'review',
-  };
-
-  return checkpointSteps[user.onboardingStep];
+function getInitialVisibleStep(user: CurrentUser | undefined): VisibleStep {
+  return user === undefined || user.onboardingStatus === 'NOT_STARTED'
+    ? 'intro'
+    : checkpointSteps[user.onboardingStep];
 }
 
 export function ProfileOnboardingFlow({
   onDiscover,
-  captureLocation,
-  completePhotos,
-  completePrompts,
   initialUser,
   edit,
-  loadPhotos,
-  loadProfileReview,
-  loadPrompts,
-  pickPhoto,
-  removePhoto,
-  publishProfile,
-  saveBirthDate,
-  saveDisplayName,
-  saveHeight,
-  saveIdentity,
-  saveLocation,
-  savePreferences,
-  uploadPhoto,
+  ...actions
 }: ProfileOnboardingFlowProps) {
   const [profile, setProfile] = useState<ProfileCheckpoint | undefined>(edit?.profile);
-  const [isEditingFromReview, setIsEditingFromReview] = useState(edit !== undefined);
+  const [isEditing, setIsEditing] = useState(edit !== undefined);
   const [visibleStep, setVisibleStep] = useState<VisibleStep>(
-    () => edit?.step ?? (initialUser === undefined ? 'intro' : getInitialVisibleStep(initialUser)),
+    () => edit?.step ?? getInitialVisibleStep(initialUser),
   );
-  const completeStep = (nextStep: VisibleStep) => {
+
+  /** Moves through setup, or returns to wherever this step was opened for editing. */
+  const leaveStep = (direction: -1 | 1) => {
     if (edit !== undefined) {
       edit.onDone();
       return;
     }
-    if (isEditingFromReview) {
-      setIsEditingFromReview(false);
-      setVisibleStep('review');
-      return;
-    }
 
-    setVisibleStep(nextStep);
+    setIsEditing(false);
+    setVisibleStep(isEditing ? 'review' : ALL_STEPS[ALL_STEPS.indexOf(visibleStep) + direction]!);
   };
-  const backFromEdit = (fallback: VisibleStep) => () => {
-    if (edit !== undefined) {
-      edit.onDone();
-      return;
-    }
-    if (isEditingFromReview) {
-      setIsEditingFromReview(false);
-      setVisibleStep('review');
-      return;
-    }
+  const saveWith =
+    <T,>(save: (value: T) => Promise<ProfileCheckpoint>) =>
+    async (value: T) => {
+      setProfile(await save(value));
+      leaveStep(1);
+    };
+  // After an app restart the earlier answers are not loaded, so there is nothing to go back to.
+  const backWhen = (isPreviousStepLoaded: boolean) =>
+    isEditing || isPreviousStepLoaded ? () => leaveStep(-1) : undefined;
 
-    setVisibleStep(fallback);
-  };
-  const editFromReview = (step: VisibleStep, reviewProfile: ProfileCheckpoint) => {
-    setProfile(reviewProfile);
-    setIsEditingFromReview(true);
-    setVisibleStep(step);
-  };
-
-  if (visibleStep === 'intro') {
-    return <ProfileOnboardingIntroScreen onContinue={() => setVisibleStep('name')} />;
-  }
-
-  if (visibleStep === 'name') {
-    return (
-      <DisplayNameScreen
-        initialValue={profile?.displayName ?? undefined}
-        onBack={backFromEdit('intro')}
-        onSave={async (name) => {
-          const checkpoint = await saveDisplayName(name);
-          setProfile(checkpoint);
-          completeStep('birthday');
-        }}
-      />
-    );
-  }
-
-  if (visibleStep === 'birthday') {
-    return (
-      <BirthdayScreen
-        initialValue={profile?.birthDate ?? undefined}
-        onBack={
-          isEditingFromReview
-            ? backFromEdit('name')
-            : profile?.displayName == null
+  switch (visibleStep) {
+    case 'intro':
+      return <ProfileOnboardingIntroScreen onContinue={() => leaveStep(1)} />;
+    case 'name':
+      return (
+        <DisplayNameScreen
+          initialValue={profile?.displayName ?? undefined}
+          onBack={() => leaveStep(-1)}
+          onSave={saveWith(actions.saveDisplayName)}
+        />
+      );
+    case 'birthday':
+      return (
+        <BirthdayScreen
+          initialValue={profile?.birthDate ?? undefined}
+          onBack={backWhen(profile?.displayName != null)}
+          onSave={saveWith(actions.saveBirthDate)}
+        />
+      );
+    case 'identity':
+      return (
+        <IdentityScreen
+          initialValue={
+            profile?.genderIdentity == null || profile.pronouns == null
               ? undefined
-              : () => setVisibleStep('name')
-        }
-        onSave={async (birthDate) => {
-          const checkpoint = await saveBirthDate(birthDate);
-          setProfile(checkpoint);
-          completeStep('identity');
-        }}
-      />
-    );
-  }
-
-  if (visibleStep === 'identity') {
-    const initialValue =
-      profile?.genderIdentity == null || profile.pronouns == null
-        ? undefined
-        : {
-            arePronounsVisible: profile.arePronounsVisible,
-            genderIdentity: profile.genderIdentity,
-            isGenderVisible: profile.isGenderVisible,
-            pronouns: profile.pronouns,
-          };
-
-    return (
-      <IdentityScreen
-        initialValue={initialValue}
-        onBack={
-          isEditingFromReview
-            ? backFromEdit('birthday')
-            : profile?.birthDate == null
+              : {
+                  arePronounsVisible: profile.arePronounsVisible,
+                  genderIdentity: profile.genderIdentity,
+                  isGenderVisible: profile.isGenderVisible,
+                  pronouns: profile.pronouns,
+                }
+          }
+          onBack={backWhen(profile?.birthDate != null)}
+          onSave={saveWith(actions.saveIdentity)}
+        />
+      );
+    case 'preferences':
+      return (
+        <PreferencesScreen
+          initialValue={
+            profile?.relationshipIntent == null || profile.interestedIn.length === 0
               ? undefined
-              : () => setVisibleStep('birthday')
-        }
-        onSave={async (identity) => {
-          const checkpoint = await saveIdentity(identity);
-          setProfile(checkpoint);
-          completeStep('preferences');
-        }}
-      />
-    );
-  }
-
-  if (visibleStep === 'preferences') {
-    const initialValue =
-      profile?.relationshipIntent == null || profile.interestedIn.length === 0
-        ? undefined
-        : {
-            interestedIn: profile.interestedIn,
-            relationshipIntent: profile.relationshipIntent,
-          };
-
-    return (
-      <PreferencesScreen
-        initialValue={initialValue}
-        onBack={
-          isEditingFromReview
-            ? backFromEdit('identity')
-            : profile?.genderIdentity == null
+              : {
+                  interestedIn: profile.interestedIn,
+                  relationshipIntent: profile.relationshipIntent,
+                }
+          }
+          onBack={backWhen(profile?.genderIdentity != null)}
+          onSave={saveWith(actions.savePreferences)}
+        />
+      );
+    case 'location':
+      return (
+        <LocationScreen
+          captureLocation={actions.captureLocation}
+          onBack={backWhen(profile?.relationshipIntent != null)}
+          onSave={saveWith(actions.saveLocation)}
+        />
+      );
+    case 'height':
+      return (
+        <HeightScreen
+          initialValue={
+            profile?.heightCm == null
               ? undefined
-              : () => setVisibleStep('identity')
-        }
-        onSave={async (preferences) => {
-          const checkpoint = await savePreferences(preferences);
-          setProfile(checkpoint);
-          completeStep('location');
-        }}
-      />
-    );
+              : { centimeters: profile.heightCm, isVisible: profile.isHeightVisible }
+          }
+          onBack={backWhen(profile?.hasLocation === true)}
+          onSave={saveWith(actions.saveHeight)}
+        />
+      );
+    case 'photos':
+      return (
+        <ProfilePhotosScreen
+          completePhotos={async (photoIds) => {
+            await actions.completePhotos(photoIds);
+            leaveStep(1);
+          }}
+          loadPhotos={actions.loadPhotos}
+          onBack={backWhen(profile?.heightCm != null)}
+          pickPhoto={actions.pickPhoto}
+          removePhoto={actions.removePhoto}
+          uploadPhoto={actions.uploadPhoto}
+        />
+      );
+    case 'prompts':
+      return (
+        <ProfilePromptsScreen
+          completePrompts={async (prompts) => {
+            await actions.completePrompts(prompts);
+            leaveStep(1);
+          }}
+          loadPrompts={actions.loadPrompts}
+          onBack={() => leaveStep(-1)}
+        />
+      );
+    case 'review':
+      return (
+        <ProfileReviewScreen
+          loadProfileReview={actions.loadProfileReview}
+          onDiscover={onDiscover}
+          onEdit={(step, reviewProfile) => {
+            setProfile(reviewProfile);
+            setIsEditing(true);
+            setVisibleStep(step);
+          }}
+          publishProfile={actions.publishProfile}
+        />
+      );
   }
-
-  if (visibleStep === 'location') {
-    return (
-      <LocationScreen
-        captureLocation={captureLocation}
-        onBack={
-          isEditingFromReview
-            ? backFromEdit('preferences')
-            : profile?.relationshipIntent == null
-              ? undefined
-              : () => setVisibleStep('preferences')
-        }
-        onSave={async (location) => {
-          const checkpoint = await saveLocation(location);
-          setProfile(checkpoint);
-          completeStep('height');
-        }}
-      />
-    );
-  }
-
-  if (visibleStep === 'height') {
-    const initialValue =
-      profile?.heightCm == null
-        ? undefined
-        : { centimeters: profile.heightCm, isVisible: profile.isHeightVisible };
-
-    return (
-      <HeightScreen
-        initialValue={initialValue}
-        onBack={
-          isEditingFromReview
-            ? backFromEdit('location')
-            : profile?.hasLocation === true
-              ? () => setVisibleStep('location')
-              : undefined
-        }
-        onSave={async (height) => {
-          const checkpoint = await saveHeight(height);
-          setProfile(checkpoint);
-          completeStep('photos');
-        }}
-      />
-    );
-  }
-
-  if (visibleStep === 'photos') {
-    return (
-      <ProfilePhotosScreen
-        completePhotos={async (photoIds) => {
-          await completePhotos(photoIds);
-          completeStep('prompts');
-        }}
-        loadPhotos={loadPhotos}
-        onBack={
-          isEditingFromReview
-            ? backFromEdit('height')
-            : profile?.heightCm == null
-              ? undefined
-              : () => setVisibleStep('height')
-        }
-        pickPhoto={pickPhoto}
-        removePhoto={removePhoto}
-        uploadPhoto={uploadPhoto}
-      />
-    );
-  }
-
-  if (visibleStep === 'prompts') {
-    return (
-      <ProfilePromptsScreen
-        completePrompts={async (prompts) => {
-          await completePrompts(prompts);
-          completeStep('review');
-        }}
-        loadPrompts={loadPrompts}
-        onBack={isEditingFromReview ? backFromEdit('photos') : () => setVisibleStep('photos')}
-      />
-    );
-  }
-
-  return (
-    <ProfileReviewScreen
-      onDiscover={onDiscover}
-      loadProfileReview={loadProfileReview}
-      onEditBirthday={(reviewProfile) => editFromReview('birthday', reviewProfile)}
-      onEditHeight={(reviewProfile) => editFromReview('height', reviewProfile)}
-      onEditIdentity={(reviewProfile) => editFromReview('identity', reviewProfile)}
-      onEditLocation={(reviewProfile) => editFromReview('location', reviewProfile)}
-      onEditName={(reviewProfile) => editFromReview('name', reviewProfile)}
-      onEditPhotos={(reviewProfile) => editFromReview('photos', reviewProfile)}
-      onEditPreferences={(reviewProfile) => editFromReview('preferences', reviewProfile)}
-      onEditPrompts={(reviewProfile) => editFromReview('prompts', reviewProfile)}
-      publishProfile={publishProfile}
-    />
-  );
 }

@@ -10,28 +10,21 @@ import {
   type ProfilePromptAnswerInput,
   type ProfilePromptId,
 } from '@pro-date/contracts';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Keyboard,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import X from 'lucide-react-native/icons/x';
+import { useCallback, useMemo, useState } from 'react';
+import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+
+import { AppText } from '../../components/app-text';
 import { IconButton } from '../../components/icon-button';
+import { Screen } from '../../components/screen';
 import { TextField } from '../../components/text-field';
 import { useReducedMotionPreference } from '../../theme/motion';
-
-import { AppButton } from '../../components/app-button';
-import { AppText } from '../../components/app-text';
-import { Screen } from '../../components/screen';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
-import { OnboardingStepLayout } from './onboarding-step-layout';
+import { DraftStep } from './draft-step';
 import { ProfileStepFooter } from './profile-step-footer';
+import { useLoad } from './use-load';
+import { useStepSave } from './use-step-save';
 
 interface ProfilePromptsScreenProps {
   completePrompts: (prompts: ProfilePromptAnswerInput[]) => Promise<void>;
@@ -44,19 +37,12 @@ interface PromptDraft {
   promptId: ProfilePromptId | null;
 }
 
-const emptyDraft = (): PromptDraft[] =>
-  Array.from({ length: PROFILE_PROMPT_COUNT }, () => ({ answer: '', promptId: null }));
+function toDraft(answers: ProfilePromptAnswer[]): PromptDraft[] {
+  return Array.from({ length: PROFILE_PROMPT_COUNT }, (_, position) => {
+    const saved = answers.findLast((answer) => answer.position === position);
 
-function hydrateDraft(answers: ProfilePromptAnswer[]): PromptDraft[] {
-  const draft = emptyDraft();
-
-  for (const answer of answers) {
-    if (draft[answer.position] !== undefined) {
-      draft[answer.position] = { answer: answer.answer, promptId: answer.promptId };
-    }
-  }
-
-  return draft;
+    return { answer: saved?.answer ?? '', promptId: saved?.promptId ?? null };
+  });
 }
 
 function getPrompt(promptId: ProfilePromptId | null) {
@@ -77,61 +63,21 @@ export function ProfilePromptsScreen({
   onBack,
 }: ProfilePromptsScreenProps) {
   const reducedMotion = useReducedMotionPreference();
-  const [draft, setDraft] = useState<PromptDraft[]>(emptyDraft);
+  const load = useCallback(async () => toDraft(await loadPrompts()), [loadPrompts]);
+  const loaded = useLoad(load, () => toDraft([]), 'Couldn’t load your prompts.');
+  const { data: draft, setData: setDraft } = loaded;
+  const { errorMessage, isSaving, save, setErrorMessage } = useStepSave(
+    'Couldn’t save your prompts.',
+  );
   const [pickerPosition, setPickerPosition] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    setLoadError(null);
-    setIsLoading(true);
-
-    try {
-      setDraft(hydrateDraft(await loadPrompts()));
-    } catch (error: unknown) {
-      setLoadError(error instanceof Error ? error.message : 'Couldn’t load your prompts.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadPrompts]);
-
-  useEffect(() => {
-    let isActive = true;
-
-    void loadPrompts()
-      .then((answers) => {
-        if (isActive) setDraft(hydrateDraft(answers));
-      })
-      .catch((error: unknown) => {
-        if (isActive) {
-          setLoadError(error instanceof Error ? error.message : 'Couldn’t load your prompts.');
-        }
-      })
-      .finally(() => {
-        if (isActive) setIsLoading(false);
-      });
-
-    return () => {
-      isActive = false;
-    };
-  }, [loadPrompts]);
 
   const input = useMemo(() => toInput(draft), [draft]);
   const parsedDraft = completeProfilePromptsRequestSchema.safeParse({ prompts: input });
-  const readyCount = draft.filter((item, position) =>
-    item.promptId === null
-      ? false
-      : profilePromptAnswerInputSchema.safeParse({
-          answer: item.answer,
-          position,
-          promptId: item.promptId,
-        }).success,
-  ).length;
-  const selectedIds = new Set(
-    draft.flatMap((item) => (item.promptId === null ? [] : [item.promptId])),
+  const isReady = draft.map(
+    (item, position) => profilePromptAnswerInputSchema.safeParse({ ...item, position }).success,
   );
+  const readyCount = isReady.filter(Boolean).length;
+  const selectedIds = new Set(draft.map((item) => item.promptId));
 
   const selectPrompt = (promptId: ProfilePromptId) => {
     if (pickerPosition === null) return;
@@ -140,154 +86,112 @@ export function ProfilePromptsScreen({
       current.map((item, index) => (index === pickerPosition ? { answer: '', promptId } : item)),
     );
     setPickerPosition(null);
-    setSaveError(null);
-  };
-
-  const complete = async () => {
-    if (!parsedDraft.success || isSaving) return;
-
-    setSaveError(null);
-    setIsSaving(true);
-
-    try {
-      await completePrompts(parsedDraft.data.prompts);
-    } catch (error: unknown) {
-      setSaveError(error instanceof Error ? error.message : 'Couldn’t save your prompts.');
-      setIsSaving(false);
-    }
+    setErrorMessage(null);
   };
 
   return (
     <>
-      <OnboardingStepLayout
+      <DraftStep
+        count={`${readyCount} / ${PROFILE_PROMPT_COUNT} ready`}
         current={8}
+        draft={loaded}
+        errorTitle="Prompt lane unavailable"
+        eyebrow="Conversation hooks"
         footer={
-          loadError === null ? (
-            <ProfileStepFooter
-              accessibilityLabel="Commit prompts and continue"
-              disabled={!parsedDraft.success}
-              errorMessage={saveError}
-              isSaving={isSaving}
-              onPress={() => void complete()}
-            />
-          ) : null
+          <ProfileStepFooter
+            accessibilityLabel="Commit prompts and continue"
+            disabled={!parsedDraft.success}
+            errorMessage={errorMessage}
+            isSaving={isSaving}
+            onPress={() => {
+              if (parsedDraft.success) void save(() => completePrompts(parsedDraft.data.prompts));
+            }}
+          />
         }
-        onBack={!isSaving ? onBack : undefined}
+        loadingText="Fetching your prompt draft…"
+        onBack={isSaving ? undefined : onBack}
+        retryLabel="Retry loading prompts"
+        supportingText="Choose three. Each answer needs five words or 30 characters—specific beats polished."
+        title="Give them something to reply to."
       >
-        <View style={styles.headingRow}>
-          <View style={styles.headingCopy}>
-            <AppText variant="eyebrow">Conversation hooks</AppText>
-            <AppText variant="display">Give them something to reply to.</AppText>
-          </View>
-          <View style={styles.countPill}>
-            <AppText style={styles.countText} variant="caption">
-              {readyCount} / {PROFILE_PROMPT_COUNT} ready
-            </AppText>
-          </View>
-        </View>
-        <AppText style={styles.supportingText}>
-          Choose three. Each answer needs five words or 30 characters—specific beats polished.
-        </AppText>
+        <View style={styles.promptList}>
+          {draft.map((item, position) => {
+            const prompt = getPrompt(item.promptId);
+            const isAnswerValid = isReady[position] === true;
 
-        {isLoading ? (
-          <View accessibilityRole="progressbar" style={styles.loadingCard}>
-            <ActivityIndicator color={colors.plum} />
-            <AppText style={styles.supportingText}>Fetching your prompt draft…</AppText>
-          </View>
-        ) : loadError === null ? (
-          <View style={styles.promptList}>
-            {draft.map((item, position) => {
-              const prompt = getPrompt(item.promptId);
-              const isAnswerValid =
-                item.promptId !== null &&
-                profilePromptAnswerInputSchema.safeParse({
-                  answer: item.answer,
-                  position,
-                  promptId: item.promptId,
-                }).success;
-
-              return (
-                <View key={position} style={styles.promptCard}>
-                  <View style={styles.promptMeta}>
-                    <AppText style={styles.slotLabel} variant="eyebrow">
-                      Prompt {position + 1}
-                    </AppText>
-                    {prompt === undefined ? null : (
-                      <AppText style={styles.category} variant="caption">
-                        {prompt.category}
-                      </AppText>
-                    )}
-                  </View>
-                  <Pressable
-                    accessibilityLabel={
-                      prompt === undefined
-                        ? `Choose prompt ${position + 1}`
-                        : `Change prompt ${position + 1}`
-                    }
-                    accessibilityRole="button"
-                    disabled={isSaving}
-                    onPress={() => setPickerPosition(position)}
-                    style={({ pressed }) => [styles.selector, pressed && styles.selectorPressed]}
-                  >
-                    <AppText style={prompt === undefined ? styles.placeholder : styles.question}>
-                      {prompt?.text ?? 'Choose a conversation starter'}
-                    </AppText>
-                    <ChevronRight size={20} color={colors.plum} />
-                  </Pressable>
+            return (
+              <View key={position} style={styles.promptCard}>
+                <View style={styles.promptMeta}>
+                  <AppText style={styles.slotLabel} variant="eyebrow">
+                    Prompt {position + 1}
+                  </AppText>
                   {prompt === undefined ? null : (
-                    <>
-                      <TextField
-                        accessibilityHint="Enter at least five words or 30 characters. Use Done to close the keyboard."
-                        accessibilityLabel={`Answer prompt ${position + 1}`}
-                        editable={!isSaving}
-                        maxLength={PROFILE_PROMPT_ANSWER_MAX_CHARACTERS}
-                        multiline
-                        onChangeText={(answer) =>
-                          setDraft((current) =>
-                            current.map((currentItem, index) =>
-                              index === position ? { ...currentItem, answer } : currentItem,
-                            ),
-                          )
-                        }
-                        onSubmitEditing={() => Keyboard.dismiss()}
-                        placeholder="The answer only you could write"
-                        placeholderTextColor={colors.muted}
-                        returnKeyType="done"
-                        scrollEnabled
-                        selectionColor={colors.plum}
-                        style={styles.answerInput}
-                        submitBehavior="blurAndSubmit"
-                        textAlignVertical="top"
-                        value={item.answer}
-                      />
-                      <AppText
-                        accessibilityLiveRegion="polite"
-                        style={isAnswerValid ? styles.validGuidance : styles.guidance}
-                        variant="caption"
-                      >
-                        {isAnswerValid
-                          ? 'Ready'
-                          : `Keep going · ${PROFILE_PROMPT_ANSWER_MIN_WORDS} words or ${PROFILE_PROMPT_ANSWER_MIN_CHARACTERS} characters`}
-                      </AppText>
-                      <AppText style={styles.guidance} variant="caption">
-                        {item.answer.length} / {PROFILE_PROMPT_ANSWER_MAX_CHARACTERS}
-                      </AppText>
-                    </>
+                    <AppText style={styles.category} variant="caption">
+                      {prompt.category}
+                    </AppText>
                   )}
                 </View>
-              );
-            })}
-          </View>
-        ) : (
-          <View accessibilityRole="alert" accessible style={styles.errorCard}>
-            <AppText style={styles.errorTitle} variant="title">
-              Prompt lane unavailable
-            </AppText>
-            <AppText style={styles.errorText}>{loadError}</AppText>
-            <AppButton label="Retry loading prompts" onPress={() => void refresh()} />
-          </View>
-        )}
-      </OnboardingStepLayout>
+                <Pressable
+                  accessibilityLabel={
+                    prompt === undefined
+                      ? `Choose prompt ${position + 1}`
+                      : `Change prompt ${position + 1}`
+                  }
+                  accessibilityRole="button"
+                  disabled={isSaving}
+                  onPress={() => setPickerPosition(position)}
+                  style={({ pressed }) => [styles.selector, pressed && styles.selectorPressed]}
+                >
+                  <AppText style={prompt === undefined ? styles.placeholder : styles.question}>
+                    {prompt?.text ?? 'Choose a conversation starter'}
+                  </AppText>
+                  <ChevronRight size={20} color={colors.plum} />
+                </Pressable>
+                {prompt === undefined ? null : (
+                  <>
+                    <TextField
+                      accessibilityHint="Enter at least five words or 30 characters. Use Done to close the keyboard."
+                      accessibilityLabel={`Answer prompt ${position + 1}`}
+                      editable={!isSaving}
+                      maxLength={PROFILE_PROMPT_ANSWER_MAX_CHARACTERS}
+                      multiline
+                      onChangeText={(answer) =>
+                        setDraft((current) =>
+                          current.map((currentItem, index) =>
+                            index === position ? { ...currentItem, answer } : currentItem,
+                          ),
+                        )
+                      }
+                      onSubmitEditing={() => Keyboard.dismiss()}
+                      placeholder="The answer only you could write"
+                      placeholderTextColor={colors.muted}
+                      returnKeyType="done"
+                      scrollEnabled
+                      selectionColor={colors.plum}
+                      style={styles.answerInput}
+                      submitBehavior="blurAndSubmit"
+                      textAlignVertical="top"
+                      value={item.answer}
+                    />
+                    <AppText
+                      accessibilityLiveRegion="polite"
+                      style={isAnswerValid ? styles.validGuidance : styles.guidance}
+                      variant="caption"
+                    >
+                      {isAnswerValid
+                        ? 'Ready'
+                        : `Keep going · ${PROFILE_PROMPT_ANSWER_MIN_WORDS} words or ${PROFILE_PROMPT_ANSWER_MIN_CHARACTERS} characters`}
+                    </AppText>
+                    <AppText style={styles.guidance} variant="caption">
+                      {item.answer.length} / {PROFILE_PROMPT_ANSWER_MAX_CHARACTERS}
+                    </AppText>
+                  </>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      </DraftStep>
 
       <Modal
         animationType={reducedMotion ? 'none' : 'slide'}
@@ -349,15 +253,10 @@ export function ProfilePromptsScreen({
 const styles = StyleSheet.create({
   answerInput: {
     backgroundColor: colors.background,
-    borderColor: colors.fieldBorder,
     borderRadius: radii.sm,
-    borderWidth: 1,
-    color: colors.ink,
-    fontFamily: typography.family.body,
     fontSize: typography.size.body,
     lineHeight: 24,
     minHeight: 112,
-    padding: spacing.md,
   },
   catalogue: {
     gap: spacing.sm,
@@ -388,50 +287,9 @@ const styles = StyleSheet.create({
     color: colors.plum,
     fontFamily: typography.family.medium,
   },
-  countPill: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.sand,
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  countText: {
-    color: colors.plum,
-    fontFamily: typography.family.medium,
-  },
-  errorCard: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.md,
-    gap: spacing.md,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
-  },
-  errorTitle: {
-    color: colors.danger,
-    fontSize: 21,
-  },
   guidance: {
     color: colors.muted,
     textAlign: 'right',
-  },
-  headingCopy: {
-    gap: spacing.sm,
-  },
-  headingRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'column',
-    gap: spacing.sm,
-  },
-  loadingCard: {
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    gap: spacing.md,
-    justifyContent: 'center',
-    minHeight: 220,
-    padding: spacing.lg,
   },
   modalHeader: {
     alignItems: 'center',
@@ -491,10 +349,6 @@ const styles = StyleSheet.create({
   },
   slotLabel: {
     color: colors.muted,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 360,
   },
   validGuidance: {
     color: colors.plum,

@@ -1,13 +1,15 @@
 import type { IdentityUpdate } from '@pro-date/contracts';
 import { useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
-import { TextField } from '../../components/text-field';
+import { StyleSheet, type TextInputProps } from 'react-native';
 
 import { AppText } from '../../components/app-text';
-import { colors, radii, spacing, typography } from '../../theme/tokens';
-import { OnboardingStepLayout } from './onboarding-step-layout';
+import { TextField } from '../../components/text-field';
+import { colors, typography } from '../../theme/tokens';
+import { OnboardingStepLayout, StepHeading } from './onboarding-step-layout';
 import { ProfileStepFooter } from './profile-step-footer';
-import { SelectionControl } from './selection-control';
+import { ChoiceSection, SelectionControl } from './selection-control';
+import { useStepSave } from './use-step-save';
+import { VisibilityRow } from './visibility-row';
 
 const genderOptions = ['Woman', 'Man', 'Non-binary', 'Genderfluid', 'Agender', 'Questioning'];
 const pronounOptions = ['she/her', 'he/him', 'they/them', 'she/they', 'he/they', 'ask me'];
@@ -19,46 +21,18 @@ interface IdentityScreenProps {
 }
 
 export function IdentityScreen({ initialValue, onBack, onSave }: IdentityScreenProps) {
-  const [genderIdentity, setGenderIdentity] = useState(initialValue?.genderIdentity);
-  const [pronouns, setPronouns] = useState(initialValue?.pronouns);
-  const [isCustomGender, setIsCustomGender] = useState(
-    initialValue?.genderIdentity !== undefined &&
-      !genderOptions.includes(initialValue.genderIdentity),
-  );
-  const [areCustomPronouns, setAreCustomPronouns] = useState(
-    initialValue?.pronouns !== undefined && !pronounOptions.includes(initialValue.pronouns),
-  );
+  const [genderIdentity, setGenderIdentity] = useState(initialValue?.genderIdentity ?? '');
+  const [pronouns, setPronouns] = useState(initialValue?.pronouns ?? '');
   const [isGenderVisible, setIsGenderVisible] = useState(initialValue?.isGenderVisible ?? true);
   const [arePronounsVisible, setArePronounsVisible] = useState(
     initialValue?.arePronounsVisible ?? true,
   );
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-
-  const save = async () => {
-    if (
-      genderIdentity === undefined ||
-      genderIdentity.trim().length < 2 ||
-      pronouns === undefined ||
-      pronouns.trim().length < 2 ||
-      isSaving
-    ) {
-      return;
-    }
-    setErrorMessage(null);
-    setIsSaving(true);
-
-    try {
-      await onSave({
-        arePronounsVisible,
-        genderIdentity: genderIdentity.trim(),
-        isGenderVisible,
-        pronouns: pronouns.trim(),
-      });
-    } catch (error: unknown) {
-      setErrorMessage(error instanceof Error ? error.message : 'Couldn’t save these details.');
-      setIsSaving(false);
-    }
+  const { errorMessage, isSaving, save } = useStepSave('Couldn’t save these details.');
+  const identity = {
+    arePronounsVisible,
+    genderIdentity: genderIdentity.trim(),
+    isGenderVisible,
+    pronouns: pronouns.trim(),
   };
 
   return (
@@ -67,196 +41,132 @@ export function IdentityScreen({ initialValue, onBack, onSave }: IdentityScreenP
       footer={
         <ProfileStepFooter
           accessibilityLabel="Save identity and continue"
-          disabled={
-            genderIdentity === undefined ||
-            genderIdentity.trim().length < 2 ||
-            pronouns === undefined ||
-            pronouns.trim().length < 2
-          }
+          disabled={identity.genderIdentity.length < 2 || identity.pronouns.length < 2}
           errorMessage={errorMessage}
           isSaving={isSaving}
-          onPress={() => void save()}
+          onPress={() => void save(() => onSave(identity))}
         />
       }
       onBack={isSaving ? undefined : onBack}
     >
-      <AppText variant="eyebrow">Identity, your way</AppText>
-      <AppText variant="display">How do you identify?</AppText>
-      <AppText style={styles.supportingText}>
+      <StepHeading eyebrow="Identity, your way" title="How do you identify?">
         Choose the language that feels right. These answers can be changed later.
-      </AppText>
+      </StepHeading>
 
-      <View style={styles.section}>
-        <AppText style={styles.sectionLabel} variant="caption">
-          Gender identity
-        </AppText>
-        {genderOptions.map((option) => (
-          <SelectionControl
-            disabled={isSaving}
-            key={option}
-            label={option}
-            mode="single"
-            onPress={() => {
-              setGenderIdentity(option);
-              setIsCustomGender(false);
-            }}
-            selected={!isCustomGender && genderIdentity === option}
-          />
-        ))}
-        <SelectionControl
-          disabled={isSaving}
-          label="Self-describe"
-          mode="single"
-          onPress={() => {
-            setGenderIdentity(isCustomGender ? genderIdentity : '');
-            setIsCustomGender(true);
-          }}
-          selected={isCustomGender}
-        />
-        {isCustomGender ? (
-          <TextField
-            accessibilityLabel="Describe your gender identity"
-            autoCapitalize="sentences"
-            editable={!isSaving}
-            maxLength={40}
-            onChangeText={setGenderIdentity}
-            placeholder="Use your own words"
-            placeholderTextColor={colors.muted}
-            selectionColor={colors.coral}
-            style={styles.customInput}
-            value={genderIdentity}
-          />
-        ) : null}
-      </View>
-
+      <SelfDescribedChoice
+        disabled={isSaving}
+        field={{
+          accessibilityLabel: 'Describe your gender identity',
+          autoCapitalize: 'sentences',
+          maxLength: 40,
+          placeholder: 'Use your own words',
+        }}
+        label="Gender identity"
+        onChange={setGenderIdentity}
+        options={genderOptions}
+        otherLabel="Self-describe"
+        value={genderIdentity}
+      />
       <VisibilityRow
         disabled={isSaving}
         label="Show my gender on my profile"
         onValueChange={setIsGenderVisible}
+        style={styles.visibilityRow}
         value={isGenderVisible}
+      >
+        <AppText style={styles.visibilityLabel}>Show my gender on my profile</AppText>
+      </VisibilityRow>
+
+      <SelfDescribedChoice
+        disabled={isSaving}
+        field={{
+          accessibilityLabel: 'Describe your pronouns',
+          autoCapitalize: 'none',
+          maxLength: 30,
+          placeholder: 'xe/xem',
+        }}
+        label="Pronouns"
+        onChange={setPronouns}
+        options={pronounOptions}
+        otherLabel="Self-describe pronouns"
+        value={pronouns}
       />
-
-      <View style={styles.section}>
-        <AppText style={styles.sectionLabel} variant="caption">
-          Pronouns
-        </AppText>
-        {pronounOptions.map((option) => (
-          <SelectionControl
-            disabled={isSaving}
-            key={option}
-            label={option}
-            mode="single"
-            onPress={() => {
-              setPronouns(option);
-              setAreCustomPronouns(false);
-            }}
-            selected={!areCustomPronouns && pronouns === option}
-          />
-        ))}
-        <SelectionControl
-          disabled={isSaving}
-          label="Self-describe pronouns"
-          mode="single"
-          onPress={() => {
-            setPronouns(areCustomPronouns ? pronouns : '');
-            setAreCustomPronouns(true);
-          }}
-          selected={areCustomPronouns}
-        />
-        {areCustomPronouns ? (
-          <TextField
-            accessibilityLabel="Describe your pronouns"
-            autoCapitalize="none"
-            editable={!isSaving}
-            maxLength={30}
-            onChangeText={setPronouns}
-            placeholder="xe/xem"
-            placeholderTextColor={colors.muted}
-            selectionColor={colors.coral}
-            style={styles.customInput}
-            value={pronouns}
-          />
-        ) : null}
-      </View>
-
       <VisibilityRow
         disabled={isSaving}
         label="Show my pronouns on my profile"
         onValueChange={setArePronounsVisible}
+        style={styles.visibilityRow}
         value={arePronounsVisible}
-      />
+      >
+        <AppText style={styles.visibilityLabel}>Show my pronouns on my profile</AppText>
+      </VisibilityRow>
     </OnboardingStepLayout>
   );
 }
 
-function VisibilityRow({
-  disabled,
-  label,
-  onValueChange,
-  value,
-}: {
+interface SelfDescribedChoiceProps {
   disabled: boolean;
+  field: TextInputProps;
   label: string;
-  onValueChange: (value: boolean) => void;
-  value: boolean;
-}) {
+  onChange: (value: string) => void;
+  options: string[];
+  otherLabel: string;
+  value: string;
+}
+
+/** A list of common answers, plus a field for the member's own words. */
+function SelfDescribedChoice({
+  disabled,
+  field,
+  label,
+  onChange,
+  options,
+  otherLabel,
+  value,
+}: SelfDescribedChoiceProps) {
+  const [isCustom, setIsCustom] = useState(value !== '' && !options.includes(value));
+
   return (
-    <View style={styles.visibilityRow}>
-      <AppText style={styles.visibilityLabel}>{label}</AppText>
-      <Switch
-        accessibilityLabel={label}
+    <ChoiceSection label={label}>
+      {options.map((option) => (
+        <SelectionControl
+          disabled={disabled}
+          key={option}
+          label={option}
+          mode="single"
+          onPress={() => {
+            onChange(option);
+            setIsCustom(false);
+          }}
+          selected={!isCustom && value === option}
+        />
+      ))}
+      <SelectionControl
         disabled={disabled}
-        onValueChange={onValueChange}
-        style={styles.switch}
-        thumbColor={colors.surface}
-        trackColor={{ false: colors.border, true: colors.plum }}
-        value={value}
+        label={otherLabel}
+        mode="single"
+        onPress={() => {
+          onChange(isCustom ? value : '');
+          setIsCustom(true);
+        }}
+        selected={isCustom}
       />
-    </View>
+      {isCustom ? (
+        <TextField
+          {...field}
+          editable={!disabled}
+          onChangeText={onChange}
+          selectionColor={colors.coral}
+          style={styles.customInput}
+          value={value}
+        />
+      ) : null}
+    </ChoiceSection>
   );
 }
 
 const styles = StyleSheet.create({
-  customInput: {
-    backgroundColor: colors.surface,
-    borderColor: colors.plum,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    color: colors.ink,
-    fontFamily: typography.family.body,
-    fontSize: 16,
-    minHeight: 56,
-    paddingHorizontal: spacing.md,
-  },
-  section: {
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  sectionLabel: {
-    color: colors.ink,
-    fontFamily: typography.family.medium,
-    marginBottom: spacing.xs,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 350,
-  },
-  switch: {
-    alignSelf: 'center',
-    flexShrink: 0,
-  },
-  visibilityLabel: {
-    flex: 1,
-  },
-  visibilityRow: {
-    alignItems: 'center',
-    backgroundColor: colors.plumSoft,
-    borderRadius: radii.md,
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-    minHeight: 64,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-  },
+  customInput: { borderColor: colors.plum, fontFamily: typography.family.body, fontSize: 16 },
+  visibilityLabel: { flex: 1 },
+  visibilityRow: { minHeight: 64 },
 });

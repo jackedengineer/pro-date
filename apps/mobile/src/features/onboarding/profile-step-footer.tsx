@@ -1,35 +1,30 @@
-import { StyleSheet, View } from 'react-native';
-
 import { AppButton } from '../../components/app-button';
-import { AppText } from '../../components/app-text';
-import { colors, radii, spacing } from '../../theme/tokens';
+import { ErrorNote } from '../../components/error-note';
 import { useStepAction } from './onboarding-mode';
 
 interface ProfileStepFooterProps {
   accessibilityLabel: string;
-  disabled: boolean;
-  errorMessage: string | null;
+  disabled?: boolean;
+  errorMessage?: string | null;
   isSaving: boolean;
   onPress: () => void;
+  savingLabel?: string;
 }
 
 export function ProfileStepFooter({
   accessibilityLabel,
-  disabled,
-  errorMessage,
+  disabled = false,
+  errorMessage = null,
   isSaving,
   onPress,
+  savingLabel = 'Saving profile details',
 }: ProfileStepFooterProps) {
   const action = useStepAction(accessibilityLabel);
   return (
     <>
-      {errorMessage === null ? null : (
-        <View accessible accessibilityRole="alert" style={styles.errorMessage}>
-          <AppText style={styles.errorText}>{errorMessage}</AppText>
-        </View>
-      )}
+      <ErrorNote message={errorMessage} />
       <AppButton
-        accessibilityLabel={isSaving ? 'Saving profile details' : action.accessibilityLabel}
+        accessibilityLabel={isSaving ? savingLabel : action.accessibilityLabel}
         disabled={disabled || isSaving}
         label={isSaving ? 'Saving…' : action.label}
         loading={isSaving}
@@ -38,14 +33,3 @@ export function ProfileStepFooter({
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  errorMessage: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
-  },
-});
