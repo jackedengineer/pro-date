@@ -47,6 +47,9 @@ describe('notification queue boundaries (no live PostgreSQL)', () => {
       attemptNumber: 2,
       attemptId: project,
       payload: attempt.payload,
+      // The worker does arithmetic on both.
+      expiresAt: attempt.expiresAt,
+      createdAt: attempt.createdAt,
     });
     const insert = test.queries.find((query) =>
       query.sql.includes('insert into notification_attempts'),

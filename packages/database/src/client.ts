@@ -1,6 +1,6 @@
 import type { SQL } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { Pool, type PoolConfig } from 'pg';
+import { Pool, types, type PoolConfig } from 'pg';
 
 import * as schema from './schema.js';
 
@@ -23,12 +23,19 @@ export function createDatabaseResources(connectionString: string) {
   return { database: drizzle(pool, { schema }), pool };
 }
 
-/** Runs a handwritten statement. `Row` describes what its select or returning list produces. */
+/**
+ * Runs a handwritten statement. `Row` describes what its select or returning list produces.
+ * Drizzle leaves timestamps as text here, unlike in its query builder, so they become dates.
+ */
 export async function queryRows<Row extends Record<string, unknown> = Record<string, unknown>>(
   database: Database,
   query: SQL,
 ): Promise<Row[]> {
-  return (await database.execute(query)).rows as Row[];
+  const { fields, rows } = await database.execute(query);
+  for (const { name, dataTypeID } of fields)
+    if (dataTypeID === Number(types.builtins.TIMESTAMPTZ))
+      for (const row of rows) if (row[name] !== null) row[name] = new Date(row[name] as string);
+  return rows as Row[];
 }
 
 /** Unwraps the single row a write must return. */

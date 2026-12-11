@@ -47,14 +47,18 @@ try {
       .values({ firstUserId: sender, secondUserId: recipient })
       .returning();
     assert.ok(match);
-    await createNotificationDeviceRepository(tx).register(recipient, device, {
+    const devices = createNotificationDeviceRepository(tx);
+    const registration = {
       expectedVersion: 0,
       operationId: randomUUID(),
       bindingSecret: 'a'.repeat(64),
       token: `ExpoPushToken[fixture-${device}]`,
-      platform: 'android',
+      platform: 'android' as const,
       projectId: project,
-    });
+    };
+    const registered = await devices.register(recipient, device, registration);
+    // A retry after a lost reply must report the same, still registered, device.
+    assert.deepEqual(await devices.register(recipient, device, registration), registered);
     const preferences = createNotificationPreferencesRepository(tx);
     const messaging = createMessagingRepository(tx, {
       notificationsEnabled: true,
@@ -93,6 +97,7 @@ try {
     assert.ok(claim);
     const firstAttempt = await jobs.prepare(claim);
     assert.ok(firstAttempt);
+    assert.ok(firstAttempt.expiresAt.getTime() > firstAttempt.createdAt.getTime());
     assert.equal(await jobs.authorize(firstAttempt), true);
     await tx.execute(
       sql`update message_notification_jobs set leased_until = clock_timestamp() - interval '1 second' where id = ${claim.id}::uuid`,

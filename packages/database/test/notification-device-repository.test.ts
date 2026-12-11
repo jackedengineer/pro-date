@@ -147,9 +147,25 @@ describe('device persistence boundary (no live database)', () => {
       [],
       [{ ...binding, lastOperationId: operation, lastRequestHash }],
     ]);
-    await expect(replay.repository.register(owner, installation, creation)).resolves.toMatchObject({
+    await expect(replay.repository.register(owner, installation, creation)).resolves.toEqual({
+      installationId: installation,
       version: 1,
+      isRegistered: true,
     });
     expect(replay.text()).not.toContain('update notification');
+  });
+  it('renews an unchanged registration at most once a day', async () => {
+    const day = 86400000;
+    const renewal = async (updatedAt: Date) => {
+      const test = setup([[], [], [], [{ ...binding, updatedAt }], [{ count: 0 }], [], []]);
+      await test.repository.register(owner, installation, input);
+      return test.queries.find((query) => query.sql.includes('update notification_devices'))!
+        .params;
+    };
+    const recent = new Date(now.getTime() - day + 1);
+    expect(await renewal(recent)).toEqual(expect.arrayContaining([binding.expiresAt, recent]));
+    expect(await renewal(new Date(now.getTime() - day))).toEqual(
+      expect.arrayContaining([new Date(now.getTime() + 30 * day), now]),
+    );
   });
 });
