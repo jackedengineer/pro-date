@@ -153,15 +153,9 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     padding: spacing.md,
   },
-  errorText: {
-    color: colors.danger,
-  },
-  errorTitle: {
-    color: colors.danger,
-  },
-  footer: {
-    gap: spacing.md,
-  },
+  errorText: { color: colors.danger },
+  errorTitle: { color: colors.danger },
+  footer: { gap: spacing.md },
   loadingCard: {
     alignItems: 'center',
     backgroundColor: colors.surface,
@@ -172,12 +166,8 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     padding: spacing.lg,
   },
-  privacyNote: {
-    textAlign: 'center',
-  },
-  publishedIcon: {
-    color: colors.white,
-  },
+  privacyNote: { textAlign: 'center' },
+  publishedIcon: { color: colors.white },
   publishedMark: {
     alignItems: 'center',
     backgroundColor: colors.plum,
@@ -187,7 +177,5 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     width: 56,
   },
-  supportingText: {
-    color: colors.muted,
-  },
+  supportingText: { color: colors.muted },
 });

@@ -309,9 +309,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.family.medium,
     textAlign: 'center',
   },
-  cardPressed: {
-    backgroundColor: colors.plumSoft,
-  },
+  cardPressed: { backgroundColor: colors.plumSoft },
   emptyCard: {
     backgroundColor: colors.surface,
     borderColor: colors.fieldBorder,
@@ -376,9 +374,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 44,
   },
-  reorderButtonDisabled: {
-    opacity: 0.38,
-  },
+  reorderButtonDisabled: { opacity: 0.38 },
   reorderRow: {
     bottom: spacing.sm,
     flexDirection: 'row',

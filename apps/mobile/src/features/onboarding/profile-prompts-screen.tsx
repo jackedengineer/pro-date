@@ -258,10 +258,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     minHeight: 112,
   },
-  catalogue: {
-    gap: spacing.sm,
-    paddingBottom: spacing.xxl,
-  },
+  catalogue: { gap: spacing.sm, paddingBottom: spacing.xxl },
   catalogueItem: {
     backgroundColor: colors.surface,
     borderColor: colors.border,
@@ -271,26 +268,11 @@ const styles = StyleSheet.create({
     minHeight: 88,
     padding: spacing.md,
   },
-  catalogueItemDisabled: {
-    opacity: 0.4,
-  },
-  catalogueItemSelected: {
-    backgroundColor: colors.plumSoft,
-    borderColor: colors.plum,
-  },
-  catalogueQuestion: {
-    fontFamily: typography.family.medium,
-    lineHeight: 23,
-  },
-  category: {
-    flexShrink: 1,
-    color: colors.plum,
-    fontFamily: typography.family.medium,
-  },
-  guidance: {
-    color: colors.muted,
-    textAlign: 'right',
-  },
+  catalogueItemDisabled: { opacity: 0.4 },
+  catalogueItemSelected: { backgroundColor: colors.plumSoft, borderColor: colors.plum },
+  catalogueQuestion: { fontFamily: typography.family.medium, lineHeight: 23 },
+  category: { flexShrink: 1, color: colors.plum, fontFamily: typography.family.medium },
+  guidance: { color: colors.muted, textAlign: 'right' },
   modalHeader: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -298,18 +280,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: spacing.lg,
   },
-  modalHeading: {
-    flex: 1,
-    gap: spacing.xs,
-  },
-  modalScreen: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-  },
-  placeholder: {
-    color: colors.muted,
-    flex: 1,
-  },
+  modalHeading: { flex: 1, gap: spacing.xs },
+  modalScreen: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  placeholder: { color: colors.muted, flex: 1 },
   promptCard: {
     backgroundColor: colors.surface,
     borderColor: colors.border,
@@ -318,10 +291,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
   },
-  promptList: {
-    gap: spacing.md,
-    marginTop: spacing.sm,
-  },
+  promptList: { gap: spacing.md, marginTop: spacing.sm },
   promptMeta: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -329,11 +299,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     justifyContent: 'space-between',
   },
-  question: {
-    flex: 1,
-    fontFamily: typography.family.medium,
-    lineHeight: 23,
-  },
+  question: { flex: 1, fontFamily: typography.family.medium, lineHeight: 23 },
   selector: {
     alignItems: 'center',
     borderBottomColor: colors.border,
@@ -344,14 +310,7 @@ const styles = StyleSheet.create({
     minHeight: 58,
     paddingVertical: spacing.sm,
   },
-  selectorPressed: {
-    opacity: 0.72,
-  },
-  slotLabel: {
-    color: colors.muted,
-  },
-  validGuidance: {
-    color: colors.plum,
-    textAlign: 'right',
-  },
+  selectorPressed: { opacity: 0.72 },
+  slotLabel: { color: colors.muted },
+  validGuidance: { color: colors.plum, textAlign: 'right' },
 });

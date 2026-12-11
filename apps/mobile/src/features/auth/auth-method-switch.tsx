@@ -38,14 +38,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: spacing.md,
   },
-  buttonDisabled: {
-    opacity: 0.45,
-  },
-  buttonPressed: {
-    backgroundColor: colors.plumSoft,
-  },
-  label: {
-    color: colors.plum,
-    fontFamily: typography.family.medium,
-  },
+  buttonDisabled: { opacity: 0.45 },
+  buttonPressed: { backgroundColor: colors.plumSoft },
+  label: { color: colors.plum, fontFamily: typography.family.medium },
 });

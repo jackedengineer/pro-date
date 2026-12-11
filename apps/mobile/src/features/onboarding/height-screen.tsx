@@ -90,9 +90,7 @@ export function HeightScreen({ initialValue, onBack, onSave }: HeightScreenProps
 }
 
 const styles = StyleSheet.create({
-  heightValue: {
-    textAlign: 'center',
-  },
+  heightValue: { textAlign: 'center' },
   pickerCard: {
     backgroundColor: colors.surface,
     borderColor: colors.border,
@@ -103,18 +101,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingTop: spacing.md,
   },
-  pickerHost: {
-    height: 184,
-    width: '100%',
-  },
-  visibilityCopy: {
-    flex: 1,
-    gap: spacing.xs,
-  },
-  visibilityDescription: {
-    color: colors.muted,
-  },
-  visibilityLabel: {
-    fontFamily: typography.family.medium,
-  },
+  pickerHost: { height: 184, width: '100%' },
+  visibilityCopy: { flex: 1, gap: spacing.xs },
+  visibilityDescription: { color: colors.muted },
+  visibilityLabel: { fontFamily: typography.family.medium },
 });

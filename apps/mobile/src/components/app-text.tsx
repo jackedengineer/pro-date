@@ -36,27 +36,17 @@ export function AppText({ accessibilityRole, style, variant = 'body', ...props }
 }
 
 const styles = StyleSheet.create({
-  base: {
-    color: colors.ink,
-    fontFamily: typography.family.body,
-  },
+  base: { color: colors.ink, fontFamily: typography.family.body },
 });
 
 const variantStyles = StyleSheet.create({
-  body: {
-    fontSize: typography.size.body,
-    lineHeight: 24,
-  },
+  body: { fontSize: typography.size.body, lineHeight: 24 },
   button: {
     fontFamily: typography.family.medium,
     fontSize: typography.size.button,
     lineHeight: 22,
   },
-  caption: {
-    color: colors.muted,
-    fontSize: typography.size.caption,
-    lineHeight: 19,
-  },
+  caption: { color: colors.muted, fontSize: typography.size.caption, lineHeight: 19 },
   display: {
     fontFamily: typography.family.display,
     fontSize: typography.size.display,

@@ -87,16 +87,7 @@ export function CurrentUserBootstrapScreen({
 }
 
 const styles = StyleSheet.create({
-  content: {
-    gap: spacing.md,
-    marginTop: spacing.xxl,
-  },
-  screen: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 340,
-  },
+  content: { gap: spacing.md, marginTop: spacing.xxl },
+  screen: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  supportingText: { color: colors.muted, maxWidth: 340 },
 });

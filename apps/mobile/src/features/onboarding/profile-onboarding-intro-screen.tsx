@@ -99,30 +99,17 @@ const styles = StyleSheet.create({
     height: 7,
     width: 7,
   },
-  autosaveText: {
-    color: colors.plum,
-  },
-  footer: {
-    gap: spacing.md,
-    marginTop: spacing.xl,
-  },
-  footerNote: {
-    textAlign: 'center',
-  },
-  hero: {
-    gap: spacing.md,
-    marginTop: spacing.xl,
-  },
+  autosaveText: { color: colors.plum },
+  footer: { gap: spacing.md, marginTop: spacing.xl },
+  footerNote: { textAlign: 'center' },
+  hero: { gap: spacing.md, marginTop: spacing.xl },
   scrollContent: {
     flexGrow: 1,
     paddingBottom: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
   },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 350,
-  },
+  supportingText: { color: colors.muted, maxWidth: 350 },
   topline: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -147,20 +134,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 44,
   },
-  workflowBadgeText: {
-    color: colors.plum,
-    fontFamily: 'Manrope_600SemiBold',
-  },
-  workflowCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  workflowLabel: {
-    marginBottom: spacing.xs,
-  },
-  workflowRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
+  workflowBadgeText: { color: colors.plum, fontFamily: 'Manrope_600SemiBold' },
+  workflowCopy: { flex: 1, gap: 2 },
+  workflowLabel: { marginBottom: spacing.xs },
+  workflowRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.md },
 });

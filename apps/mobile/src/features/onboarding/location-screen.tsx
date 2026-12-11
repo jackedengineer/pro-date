@@ -69,10 +69,7 @@ function PrivacyRow({ copy, label }: { copy: string; label: string }) {
 }
 
 const styles = StyleSheet.create({
-  divider: {
-    backgroundColor: colors.border,
-    height: 1,
-  },
+  divider: { backgroundColor: colors.border, height: 1 },
   privacyCard: {
     backgroundColor: colors.plumSoft,
     borderRadius: radii.md,
@@ -80,18 +77,8 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     padding: spacing.md,
   },
-  privacyCopy: {
-    color: colors.muted,
-  },
-  privacyLabel: {
-    color: colors.ink,
-    fontFamily: typography.family.medium,
-  },
-  privacyRow: {
-    gap: spacing.xs,
-  },
-  syncText: {
-    color: colors.muted,
-    textAlign: 'center',
-  },
+  privacyCopy: { color: colors.muted },
+  privacyLabel: { color: colors.ink, fontFamily: typography.family.medium },
+  privacyRow: { gap: spacing.xs },
+  syncText: { color: colors.muted, textAlign: 'center' },
 });

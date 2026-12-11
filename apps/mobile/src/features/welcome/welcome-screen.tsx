@@ -72,14 +72,8 @@ export function WelcomeScreen({ onGetStarted }: WelcomeScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  art: {
-    marginTop: spacing.md,
-  },
-  artInner: {
-    justifyContent: 'center',
-    minHeight: 220,
-    paddingRight: spacing.md,
-  },
+  art: { marginTop: spacing.md },
+  artInner: { justifyContent: 'center', minHeight: 220, paddingRight: spacing.md },
   brandMark: {
     alignItems: 'center',
     backgroundColor: colors.plumSoft,
@@ -90,19 +84,9 @@ const styles = StyleSheet.create({
     width: 36,
   },
   brandImage: { width: 36, height: 36 },
-  content: {
-    gap: spacing.sm,
-  },
-  footer: {
-    gap: spacing.md,
-    marginTop: 'auto',
-    paddingTop: spacing.xl,
-  },
-  header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
+  content: { gap: spacing.sm },
+  footer: { gap: spacing.md, marginTop: 'auto', paddingTop: spacing.xl },
+  header: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   like: {
     alignItems: 'center',
     backgroundColor: colors.surface,
@@ -117,10 +101,7 @@ const styles = StyleSheet.create({
     width: 48,
     ...cardShadow,
   },
-  prompt: {
-    marginTop: spacing.xs,
-    maxWidth: 260,
-  },
+  prompt: { marginTop: spacing.xs, maxWidth: 260 },
   promptCard: {
     backgroundColor: colors.surface,
     borderColor: colors.border,
@@ -141,20 +122,13 @@ const styles = StyleSheet.create({
     top: spacing.lg,
     transform: [{ rotate: '3deg' }],
   },
-  question: {
-    maxWidth: 240,
-  },
+  question: { maxWidth: 240 },
   screen: {
     flexGrow: 1,
     gap: spacing.lg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.lg,
   },
-  subtitle: {
-    color: colors.muted,
-    maxWidth: 330,
-  },
-  wordmark: {
-    color: colors.plum,
-  },
+  subtitle: { color: colors.muted, maxWidth: 330 },
+  wordmark: { color: colors.plum },
 });

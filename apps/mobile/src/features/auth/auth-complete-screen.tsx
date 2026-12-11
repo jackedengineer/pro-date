@@ -29,17 +29,9 @@ export function AuthCompleteScreen() {
 }
 
 const styles = StyleSheet.create({
-  checkmark: {
-    color: colors.white,
-  },
-  content: {
-    gap: spacing.md,
-    marginTop: spacing.xxl,
-  },
-  screen: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
+  checkmark: { color: colors.white },
+  content: { gap: spacing.md, marginTop: spacing.xxl },
+  screen: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   nextStep: {
     alignSelf: 'flex-start',
     backgroundColor: colors.plumSoft,
@@ -48,9 +40,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  nextStepText: {
-    color: colors.plum,
-  },
+  nextStepText: { color: colors.plum },
   successMark: {
     alignItems: 'center',
     backgroundColor: colors.plum,
@@ -60,8 +50,5 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     width: 56,
   },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 340,
-  },
+  supportingText: { color: colors.muted, maxWidth: 340 },
 });

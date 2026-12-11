@@ -6,23 +6,10 @@ export const styles = StyleSheet.create({
   characterCount: {
     fontVariant: ['tabular-nums'],
   },
-  content: {
-    gap: spacing.md,
-    marginTop: spacing.xs,
-  },
-  fieldGroup: {
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-  },
-  fieldLabel: {
-    color: colors.ink,
-    fontFamily: typography.family.medium,
-  },
-  fieldMeta: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    justifyContent: 'space-between',
-  },
+  content: { gap: spacing.md, marginTop: spacing.xs },
+  fieldGroup: { gap: spacing.sm, marginTop: spacing.lg },
+  fieldLabel: { color: colors.ink, fontFamily: typography.family.medium },
+  fieldMeta: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between' },
   input: {
     backgroundColor: colors.surface,
     borderColor: colors.fieldBorder,
@@ -35,15 +22,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 0,
   },
-  inputFocused: {
-    borderColor: colors.plum,
-  },
-  screen: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 340,
-  },
+  inputFocused: { borderColor: colors.plum },
+  screen: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  supportingText: { color: colors.muted, maxWidth: 340 },
 });

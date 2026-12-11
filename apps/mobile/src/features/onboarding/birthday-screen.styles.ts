@@ -3,10 +3,7 @@ import { StyleSheet } from 'react-native';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
 
 export const styles = StyleSheet.create({
-  content: {
-    gap: spacing.md,
-    marginTop: spacing.xl,
-  },
+  content: { gap: spacing.md, marginTop: spacing.xl },
   dateCard: {
     alignItems: 'center',
     backgroundColor: colors.surface,
@@ -17,18 +14,9 @@ export const styles = StyleSheet.create({
     marginTop: spacing.md,
     padding: spacing.lg,
   },
-  dateValue: {
-    color: colors.plum,
-    textAlign: 'center',
-  },
-  footer: {
-    gap: spacing.md,
-    marginTop: 'auto',
-    paddingTop: spacing.xl,
-  },
-  picker: {
-    alignSelf: 'stretch',
-  },
+  dateValue: { color: colors.plum, textAlign: 'center' },
+  footer: { gap: spacing.md, marginTop: 'auto', paddingTop: spacing.xl },
+  picker: { alignSelf: 'stretch' },
   pickerButton: {
     alignItems: 'center',
     backgroundColor: colors.plumSoft,
@@ -37,31 +25,16 @@ export const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: spacing.lg,
   },
-  pickerButtonPressed: {
-    opacity: 0.72,
-  },
-  pickerButtonText: {
-    color: colors.plum,
-  },
+  pickerButtonPressed: { opacity: 0.72 },
+  pickerButtonText: { color: colors.plum },
   privacyCard: {
     backgroundColor: colors.plumSoft,
     borderRadius: radii.md,
     gap: spacing.xs,
     padding: spacing.md,
   },
-  privacyTitle: {
-    color: colors.ink,
-    fontFamily: typography.family.medium,
-  },
-  screen: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  scrollContent: {
-    flexGrow: 1,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 340,
-  },
+  privacyTitle: { color: colors.ink, fontFamily: typography.family.medium },
+  screen: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  scrollContent: { flexGrow: 1 },
+  supportingText: { color: colors.muted, maxWidth: 340 },
 });

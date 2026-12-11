@@ -97,16 +97,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
   },
-  copy: {
-    flex: 1,
-    gap: 2,
-  },
-  description: {
-    color: colors.muted,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
+  copy: { flex: 1, gap: 2 },
+  description: { color: colors.muted },
+  disabled: { opacity: 0.5 },
   indicator: {
     alignItems: 'center',
     borderColor: colors.border,
@@ -116,18 +109,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 24,
   },
-  indicatorSelected: {
-    backgroundColor: colors.plum,
-    borderColor: colors.plum,
-  },
-  pressed: {
-    opacity: 0.72,
-  },
-  selected: {
-    backgroundColor: colors.plumSoft,
-    borderColor: colors.plum,
-  },
-  selectedText: {
-    color: colors.plum,
-  },
+  indicatorSelected: { backgroundColor: colors.plum, borderColor: colors.plum },
+  pressed: { opacity: 0.72 },
+  selected: { backgroundColor: colors.plumSoft, borderColor: colors.plum },
+  selectedText: { color: colors.plum },
 });

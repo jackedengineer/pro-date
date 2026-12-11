@@ -111,10 +111,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
-  disabled: {
-    backgroundColor: colors.plumSoft,
-    borderColor: colors.plumSoft,
-  },
+  disabled: { backgroundColor: colors.plumSoft, borderColor: colors.plumSoft },
 });
 
 // A pressed control darkens in place; fading the whole button reads as disabled.

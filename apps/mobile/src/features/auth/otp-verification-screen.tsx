@@ -122,16 +122,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     textAlign: 'center',
   },
-  codeInputError: {
-    borderColor: colors.danger,
-  },
-  fieldGroup: {
-    gap: spacing.md,
-    marginTop: spacing.lg,
-  },
-  destination: {
-    fontFamily: typography.family.medium,
-  },
+  codeInputError: { borderColor: colors.danger },
+  fieldGroup: { gap: spacing.md, marginTop: spacing.lg },
+  destination: { fontFamily: typography.family.medium },
   resendButton: {
     alignSelf: 'center',
     borderRadius: radii.pill,
@@ -139,18 +132,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.md,
   },
-  resendButtonPressed: {
-    backgroundColor: colors.plumSoft,
-  },
-  resendText: {
-    color: colors.plum,
-    fontFamily: typography.family.medium,
-  },
-  resendTextDisabled: {
-    color: colors.muted,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 340,
-  },
+  resendButtonPressed: { backgroundColor: colors.plumSoft },
+  resendText: { color: colors.plum, fontFamily: typography.family.medium },
+  resendTextDisabled: { color: colors.muted },
+  supportingText: { color: colors.muted, maxWidth: 340 },
 });

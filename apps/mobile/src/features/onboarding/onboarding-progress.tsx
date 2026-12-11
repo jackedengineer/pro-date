@@ -65,11 +65,7 @@ export function OnboardingProgress({ current, total }: OnboardingProgressProps) 
 }
 
 const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
+  container: { alignItems: 'center', flexDirection: 'row', gap: spacing.md },
   fill: {
     backgroundColor: colors.plum,
     borderRadius: radii.pill,
@@ -78,14 +74,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
   },
-  label: {
-    flexShrink: 0,
-  },
-  segments: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
+  label: { flexShrink: 0 },
+  segments: { flex: 1, flexDirection: 'row', gap: spacing.xs },
   track: {
     backgroundColor: colors.sand,
     borderRadius: radii.pill,

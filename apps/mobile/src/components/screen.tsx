@@ -19,8 +19,5 @@ export function Screen({ children, style, edges }: ScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    backgroundColor: colors.background,
-    flex: 1,
-  },
+  screen: { backgroundColor: colors.background, flex: 1 },
 });
