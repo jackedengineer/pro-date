@@ -8,6 +8,7 @@ import {
   type MessageQuote,
   type ReactionKind,
 } from '@pro-date/contracts';
+import { errorText } from '../../api/error-text';
 import { ApiRequestError } from '../../api/http-client';
 import type { MessagingApi } from '../../api/messaging';
 import type { ChatStorage, OutgoingMessage } from './chat-storage';
@@ -60,6 +61,19 @@ export interface ThreadSnapshot {
   replyTo: MessageQuote | null;
   contextError: string | null;
 }
+const initialSnapshot: ThreadSnapshot = {
+  conversation: null,
+  rows: [],
+  loading: true,
+  loadingOlder: false,
+  hasOlder: false,
+  error: null,
+  unavailable: false,
+  online: false,
+  capabilities: { replies: false, reactions: false },
+  replyTo: null,
+  contextError: null,
+};
 export class ChatThread {
   private messages: Message[] = [];
   private outgoing: OutgoingMessage[] = [];
@@ -72,19 +86,7 @@ export class ChatThread {
   private interactionsDirty = false;
   private statuses = new Map<string, ChatRow['status']>();
   private listeners = new Set<() => void>();
-  private snapshot: ThreadSnapshot = {
-    conversation: null,
-    rows: [],
-    loading: true,
-    loadingOlder: false,
-    hasOlder: false,
-    error: null,
-    unavailable: false,
-    online: false,
-    capabilities: { replies: false, reactions: false },
-    replyTo: null,
-    contextError: null,
-  };
+  private snapshot = initialSnapshot;
   private enabled = false;
   private disposed = false;
   private watermark: number | null = null;
@@ -109,7 +111,7 @@ export class ChatThread {
     this.ready = storage
       .read(id)
       .then((cached) => {
-        if (this.disposed || this.snapshot.unavailable) return;
+        if (this.closed) return;
         this.messages = cached.messages;
         this.outgoing = cached.outgoing;
         this.contexts = new Map(cached.contexts.map((context) => [context.messageId, context]));
@@ -126,6 +128,13 @@ export class ChatThread {
           error: 'Couldn’t open the local chat cache. Reopen messaging.',
         });
       });
+  }
+  private get closed() {
+    return this.disposed || this.snapshot.unavailable;
+  }
+  /** Checked after every await: the request's result may no longer be wanted. */
+  private stopped(signal: AbortSignal) {
+    return this.closed || signal.aborted;
   }
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -189,13 +198,13 @@ export class ChatThread {
     for (const listener of this.listeners) listener();
   }
   private async accept(messages: Message[]) {
-    if (this.disposed || this.snapshot.unavailable) return;
+    if (this.closed) return;
     if (messages.length === 0) {
       this.publish({ error: null });
       return;
     }
     await this.storage.saveMessages(this.id, messages);
-    if (this.disposed || this.snapshot.unavailable) return;
+    if (this.closed) return;
     const byId = new Map(this.messages.map((m) => [m.id, m]));
     for (const message of messages) byId.set(message.id, byId.get(message.id) ?? message);
     this.messages = [...byId.values()].sort((a, b) => a.sequence - b.sequence);
@@ -216,7 +225,7 @@ export class ChatThread {
       }
     }
     if (localContexts.length > 0) await this.storage.saveContexts(this.id, localContexts);
-    if (this.disposed || this.snapshot.unavailable) return;
+    if (this.closed) return;
     this.outgoing = this.outgoing.filter(
       (o) => !messages.some((m) => m.clientId === o.clientId && m.senderId === this.ownerId),
     );
@@ -224,7 +233,7 @@ export class ChatThread {
     this.changed();
   }
   setEnabled(enabled: boolean) {
-    if (this.disposed || this.snapshot.unavailable) return;
+    if (this.closed) return;
     this.enabled = enabled;
     this.publish({ online: enabled });
     if (!enabled) {
@@ -240,7 +249,7 @@ export class ChatThread {
       this.publish({ replyTo: null });
       return;
     }
-    if (!this.snapshot.capabilities.replies || this.snapshot.unavailable || this.disposed) return;
+    if (!this.snapshot.capabilities.replies || this.closed) return;
     const message = this.messages.find((row) => row.id === messageId);
     if (message === undefined) return;
     this.publish({
@@ -254,8 +263,7 @@ export class ChatThread {
   async send(body: string) {
     const parsed = messageBodySchema.parse(body);
     if (this.snapshot.loading) await this.ready;
-    if (this.disposed || this.snapshot.unavailable)
-      throw new Error('This conversation is no longer available.');
+    if (this.closed) throw new Error('This conversation is no longer available.');
     const pending: OutgoingMessage = {
       conversationId: this.id,
       clientId: this.uuid(),
@@ -301,7 +309,7 @@ export class ChatThread {
     this.sendRefusals.delete(clientId);
   }
   flush(): Promise<void> {
-    if (!this.enabled || this.disposed || this.snapshot.unavailable) return Promise.resolve();
+    if (!this.enabled || this.closed) return Promise.resolve();
     if (this.sending !== null) return this.sending;
     this.sending = this.flushQueue().finally(() => {
       this.sending = null;
@@ -310,7 +318,7 @@ export class ChatThread {
   }
   private async flushQueue() {
     await this.ready;
-    while (this.enabled && !this.disposed && !this.snapshot.unavailable) {
+    while (this.enabled && !this.closed) {
       const pending = this.outgoing.find(
         (o) => o.failure === null && this.statuses.get(o.clientId) !== 'saving',
       );
@@ -338,7 +346,7 @@ export class ChatThread {
         this.forgetAttempts(pending.clientId);
       } catch (failure: unknown) {
         this.statuses.delete(pending.clientId);
-        if (this.disposed || this.snapshot.unavailable) return;
+        if (this.closed) return;
         if (isConversationGone(failure)) {
           await this.revoke();
           return;
@@ -380,7 +388,7 @@ export class ChatThread {
     }
   }
   sync(): Promise<void> {
-    if (!this.enabled || this.disposed || this.snapshot.unavailable) return Promise.resolve();
+    if (!this.enabled || this.closed) return Promise.resolve();
     if (this.syncing !== null) {
       this.syncAgain = true;
       return this.syncing;
@@ -396,23 +404,23 @@ export class ChatThread {
   }
   private async synchronize() {
     await this.ready;
-    if (!this.enabled || this.disposed || this.snapshot.unavailable) return;
+    if (!this.enabled || this.closed) return;
     const request = new AbortController();
     this.controllers.add(request);
     try {
       const conversation = await this.api.conversation(this.id, request.signal);
-      if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+      if (this.stopped(request.signal)) return;
       await this.storage.saveConversation(conversation);
-      if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+      if (this.stopped(request.signal)) return;
       this.publish({ conversation });
       try {
         const capabilities = await this.api.capabilities(this.id, request.signal);
-        if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+        if (this.stopped(request.signal)) return;
         await this.storage.saveCapabilities(this.id, capabilities);
-        if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+        if (this.stopped(request.signal)) return;
         this.publish({ capabilities, ...(capabilities.replies ? {} : { replyTo: null }) });
       } catch {
-        if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+        if (this.stopped(request.signal)) return;
         this.publish({ capabilities: { replies: false, reactions: false }, replyTo: null });
       }
       do {
@@ -422,18 +430,18 @@ export class ChatThread {
           baseline ? {} : { afterSequence: this.watermark! },
           request.signal,
         );
-        if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+        if (this.stopped(request.signal)) return;
         // A fresh latest page resets a truncated cached window so its older cursor cannot skip gaps.
         if (baseline)
           this.messages = this.messages.filter((message) => message.sequence > page.latestSequence);
         await this.accept(page.data);
-        if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+        if (this.stopped(request.signal)) return;
         this.watermark = page.nextAfterSequence ?? page.latestSequence;
         await this.refreshContexts(
           page.data.map((message) => message.id),
           request.signal,
         );
-        if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+        if (this.stopped(request.signal)) return;
         if (baseline) {
           this.olderCursor = page.olderCursor;
           this.publish({ hasOlder: this.olderCursor !== null });
@@ -442,18 +450,18 @@ export class ChatThread {
       } while (this.enabled && !this.disposed);
       await this.syncInteractions();
     } catch (failure: unknown) {
-      if (this.disposed || this.snapshot.unavailable) return;
+      if (this.closed) return;
       if (isConversationGone(failure)) await this.revoke();
       else if (!request.signal.aborted)
         this.publish({
-          error: failure instanceof Error ? failure.message : 'Couldn’t refresh this conversation.',
+          error: errorText(failure, 'Couldn’t refresh this conversation.'),
         });
     } finally {
       this.controllers.delete(request);
     }
   }
   private async mergeContexts(data: MessageContext[], signal: AbortSignal) {
-    if (signal.aborted || this.disposed || this.snapshot.unavailable) return;
+    if (this.stopped(signal)) return;
     const loaded = new Set(this.messages.map((message) => message.id));
     const changed = data.filter((context) => {
       const current = this.contexts.get(context.messageId);
@@ -466,7 +474,7 @@ export class ChatThread {
     });
     if (changed.length === 0) return;
     await this.storage.saveContexts(this.id, changed);
-    if (signal.aborted || this.disposed || this.snapshot.unavailable) return;
+    if (this.stopped(signal)) return;
     for (const context of changed) {
       const current = this.contexts.get(context.messageId);
       if (current === undefined || current.revision <= context.revision)
@@ -482,13 +490,13 @@ export class ChatThread {
       return false;
     try {
       const page = await this.api.contexts(this.id, ids, signal);
-      if (signal.aborted || this.disposed || this.snapshot.unavailable) return false;
+      if (this.stopped(signal)) return false;
       await this.mergeContexts(page.data, signal);
-      if (signal.aborted || this.disposed || this.snapshot.unavailable) return false;
+      if (this.stopped(signal)) return false;
       this.publish({ contextError: null });
       return ids.every((id) => page.data.some((context) => context.messageId === id));
     } catch (failure: unknown) {
-      if (signal.aborted || this.disposed || this.snapshot.unavailable) return false;
+      if (this.stopped(signal)) return false;
       if (isConversationGone(failure)) await this.revoke();
       else
         this.publish({
@@ -498,12 +506,7 @@ export class ChatThread {
     }
   }
   syncInteractions(): Promise<void> {
-    if (
-      !this.enabled ||
-      this.disposed ||
-      this.snapshot.unavailable ||
-      !this.snapshot.capabilities.reactions
-    )
+    if (!this.enabled || this.closed || !this.snapshot.capabilities.reactions)
       return Promise.resolve();
     if (this.interactionSync !== null) {
       this.interactionsDirty = true;
@@ -532,12 +535,12 @@ export class ChatThread {
             .map((message) => message.id);
           if (ids.length === 0) break;
           const page = await this.api.contexts(this.id, ids, request.signal);
-          if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+          if (this.stopped(request.signal)) return;
           if (!ids.every((id) => page.data.some((context) => context.messageId === id)))
             throw new Error('Incomplete message context.');
           baseline ??= page.revision;
           await this.mergeContexts(page.data, request.signal);
-          if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+          if (this.stopped(request.signal)) return;
           for (const id of ids) covered.add(id);
         }
         this.interactionCursor = baseline ?? 0;
@@ -545,7 +548,7 @@ export class ChatThread {
       for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
         const cursor: number = this.interactionCursor;
         const page = await this.api.interactionChanges(this.id, cursor, request.signal);
-        if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+        if (this.stopped(request.signal)) return;
         if (
           page.nextRevision < cursor ||
           page.nextRevision > page.latestRevision ||
@@ -553,14 +556,14 @@ export class ChatThread {
         )
           throw new Error('Invalid reaction cursor.');
         await this.mergeContexts(page.data, request.signal);
-        if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+        if (this.stopped(request.signal)) return;
         this.interactionCursor = page.nextRevision;
         this.publish({ contextError: null });
         if (page.nextRevision === page.latestRevision) return;
       }
       this.interactionsDirty = true;
     } catch (failure: unknown) {
-      if (request.signal.aborted || this.disposed || this.snapshot.unavailable) return;
+      if (this.stopped(request.signal)) return;
       if (isConversationGone(failure)) await this.revoke();
       else {
         if (failure instanceof ApiRequestError && failure.code === 'INVALID_CURSOR')
@@ -578,8 +581,7 @@ export class ChatThread {
     if (
       !this.enabled ||
       !this.snapshot.capabilities.reactions ||
-      this.disposed ||
-      this.snapshot.unavailable ||
+      this.closed ||
       this.reactionPending.has(messageId) ||
       this.reactionErrors.has(messageId)
     )
@@ -597,18 +599,15 @@ export class ChatThread {
       const result = await this.api.setReaction(
         this.id,
         messageId,
-        {
-          reaction: next,
-          expectedRevision: current?.revision ?? 0,
-        },
+        { reaction: next, expectedRevision: current?.revision ?? 0 },
         request.signal,
       );
-      if (this.disposed || this.snapshot.unavailable) return;
+      if (this.closed) return;
       // A mutation ACK updates only this row, never the durable replay cursor.
       await this.mergeContexts([result], request.signal);
       if (request.signal.aborted) throw new Error('Reaction outcome unknown.');
     } catch (failure: unknown) {
-      if (this.disposed || this.snapshot.unavailable) return;
+      if (this.closed) return;
       if (isConversationGone(failure)) await this.revoke();
       else
         this.reactionErrors.set(
@@ -623,13 +622,7 @@ export class ChatThread {
     }
   }
   async refreshReaction(messageId: string) {
-    if (
-      !this.enabled ||
-      this.disposed ||
-      this.snapshot.unavailable ||
-      this.reactionPending.has(messageId)
-    )
-      return;
+    if (!this.enabled || this.closed || this.reactionPending.has(messageId)) return;
     const request = new AbortController();
     this.controllers.add(request);
     this.reactionPending.add(messageId);
@@ -644,26 +637,20 @@ export class ChatThread {
     }
   }
   async loadOlder() {
-    if (
-      this.olderCursor === null ||
-      !this.enabled ||
-      this.snapshot.loadingOlder ||
-      this.disposed ||
-      this.snapshot.unavailable
-    )
+    if (this.olderCursor === null || !this.enabled || this.snapshot.loadingOlder || this.closed)
       return;
     const request = new AbortController();
     this.controllers.add(request);
     this.publish({ loadingOlder: true });
     try {
       const page = await this.api.history(this.id, { cursor: this.olderCursor }, request.signal);
-      if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+      if (this.stopped(request.signal)) return;
       await this.accept(page.data);
       await this.refreshContexts(
         page.data.map((message) => message.id),
         request.signal,
       );
-      if (this.disposed || this.snapshot.unavailable || request.signal.aborted) return;
+      if (this.stopped(request.signal)) return;
       this.olderCursor = page.olderCursor;
       this.publish({ hasOlder: this.olderCursor !== null });
     } catch (failure: unknown) {
@@ -689,18 +676,7 @@ export class ChatThread {
     this.statuses.clear();
     this.olderCursor = null;
     this.watermark = null;
-    this.publish({
-      unavailable: true,
-      conversation: null,
-      error: null,
-      online: false,
-      loading: false,
-      hasOlder: false,
-      loadingOlder: false,
-      replyTo: null,
-      contextError: null,
-      capabilities: { replies: false, reactions: false },
-    });
+    this.publish({ ...initialSnapshot, loading: false, unavailable: true });
     try {
       await this.storage.clear(this.id);
     } catch {

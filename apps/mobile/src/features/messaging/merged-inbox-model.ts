@@ -26,10 +26,7 @@ export function buildMergedInboxRows(
   );
   const groups: Record<ConversationTurn, MergedInboxRow[]> = { YOUR_TURN: [], THEIR_TURN: [] };
   for (const conversation of ordered) {
-    const turn =
-      conversation.lastMessage === null || conversation.lastMessage.senderId !== ownerId
-        ? 'YOUR_TURN'
-        : 'THEIR_TURN';
+    const turn = conversation.lastMessage?.senderId === ownerId ? 'THEIR_TURN' : 'YOUR_TURN';
     groups[turn].push({ type: 'conversation', key: conversation.id, turn, conversation });
   }
   return (['YOUR_TURN', 'THEIR_TURN'] as const).flatMap((turn) =>

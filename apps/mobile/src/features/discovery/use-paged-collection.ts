@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { errorText } from '../../api/error-text';
 import type { DiscoveryPage } from '../../api/discovery';
 
 export function usePagedCollection<T>(
@@ -33,9 +34,7 @@ export function usePagedCollection<T>(
         })
         .catch((failure: unknown) => {
           if (current === generation.current)
-            setError(
-              failure instanceof Error ? failure.message : 'Couldn’t load this list. Try again.',
-            );
+            setError(errorText(failure, 'Couldn’t load this list. Try again.'));
         })
         .finally(() => {
           if (current === generation.current) {
@@ -55,22 +54,18 @@ export function usePagedCollection<T>(
     };
   }, [requestPage]);
 
+  const start = (next?: string) => {
+    setLoading(true);
+    setError(null);
+    return requestPage(next);
+  };
   return {
     items,
     loading,
     error,
     hasMore: cursor !== null,
-    refresh: () => {
-      setLoading(true);
-      setError(null);
-      return requestPage();
-    },
-    loadMore: () => {
-      if (cursor === null) return Promise.resolve();
-      setLoading(true);
-      setError(null);
-      return requestPage(cursor);
-    },
+    refresh: () => start(),
+    loadMore: () => (cursor === null ? Promise.resolve() : start(cursor)),
     remove: (id: string) =>
       setItems((previous) => previous.filter((item) => identity(item) !== id)),
   };

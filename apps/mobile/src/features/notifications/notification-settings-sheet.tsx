@@ -12,36 +12,27 @@ import type { MessagingRuntime } from '../messaging/messaging-provider';
 import { useNotificationDevice } from './notification-provider';
 import { NotificationDeviceStatus } from './notification-device-status';
 
+const sheetTitle = (conversationId: string | undefined) =>
+  conversationId === undefined ? 'Notifications' : 'Chat notifications';
+
 export function NotificationSettingsButton({
   runtime,
   conversationId,
-  compact = false,
 }: {
   runtime: MessagingRuntime;
   conversationId?: string;
-  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      {compact ? (
-        <IconButton
-          label={conversationId === undefined ? 'Notifications' : 'Chat notifications'}
-          icon={Bell}
-          onPress={() => {
-            Keyboard.dismiss();
-            setOpen(true);
-          }}
-        />
-      ) : (
-        <QuietButton
-          label={conversationId === undefined ? 'Notifications' : 'Chat notifications'}
-          onPress={() => {
-            Keyboard.dismiss();
-            setOpen(true);
-          }}
-        />
-      )}
+      <IconButton
+        label={sheetTitle(conversationId)}
+        icon={Bell}
+        onPress={() => {
+          Keyboard.dismiss();
+          setOpen(true);
+        }}
+      />
       {open ? (
         <NotificationSettingsSheet
           key={`${runtime.ownerId}:${conversationId ?? 'all'}`}
@@ -112,20 +103,17 @@ export function NotificationSettingsSheet({
             throw new Error('Notification settings closed.');
         }
         return kind === 'PAUSE'
-          ? ({ kind, data: await api.saveSettings(value, controller.signal) } as const)
-          : ({
-              kind,
-              data: await api.saveConversation(conversationId!, value, controller.signal),
-            } as const);
+          ? await api.saveSettings(value, controller.signal)
+          : await api.saveConversation(conversationId!, value, controller.signal);
       } finally {
         operations.current.delete(controller);
       }
     },
-    onSuccess: (result) => {
+    onSuccess: (saved, { kind }) => {
       if (!alive.current) return;
-      queries.setQueryData(result.kind === 'PAUSE' ? settingsKey : preferenceKey, result.data);
+      queries.setQueryData(kind === 'PAUSE' ? settingsKey : preferenceKey, saved);
       setNotice(
-        result.data.isDeliveryReady
+        saved.isDeliveryReady
           ? 'Preference saved.'
           : 'Preference saved. Push setup is still pending.',
       );
@@ -151,11 +139,7 @@ export function NotificationSettingsSheet({
   const error =
     mutation.error?.message ?? settings.error?.message ?? preference.error?.message ?? null;
   return (
-    <DiscoverySheet
-      title={conversationId === undefined ? 'Notifications' : 'Chat notifications'}
-      onClose={onClose}
-      busy={busy}
-    >
+    <DiscoverySheet title={sheetTitle(conversationId)} onClose={onClose} busy={busy}>
       <AppText variant="title">Your attention. Your rules.</AppText>
       <AppText>
         Every chat starts silent. Opt in to the ones you want on your radar—your choices sync across
@@ -169,73 +153,27 @@ export function NotificationSettingsSheet({
         <AppText>Preferences can be saved, but push delivery is not configured yet.</AppText>
       ) : null}
       {conversationId === undefined ? null : (
-        <View style={styles.card}>
-          <Pressable
-            style={styles.row}
-            accessibilityRole="switch"
-            accessibilityLabel="Notify me for this chat"
-            accessibilityState={{
-              checked: preference.data?.isEnabled === true,
-              disabled: !available || preference.data === undefined || busy,
-              busy,
-            }}
-            disabled={!available || preference.data === undefined || busy}
-            onPress={() => save('CHAT', !preference.data?.isEnabled)}
-          >
-            <AppText variant="button" style={styles.label}>
-              Notify me for this chat
-            </AppText>
-            <View
-              pointerEvents="none"
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
-              <Switch
-                value={preference.data?.isEnabled === true}
-                disabled={!available || preference.data === undefined || busy}
-                trackColor={{ false: colors.border, true: colors.plum }}
-              />
-            </View>
-          </Pressable>
-          <AppText variant="caption">
-            {preference.data?.isEnabled
+        <SwitchCard
+          label="Notify me for this chat"
+          caption={
+            preference.data?.isEnabled
               ? 'Selected for alerts. Account pause and device permissions still apply.'
-              : 'Silent: no push alerts or notification-tray entries.'}
-          </AppText>
-        </View>
+              : 'Silent: no push alerts or notification-tray entries.'
+          }
+          checked={preference.data?.isEnabled === true}
+          disabled={!available || preference.data === undefined || busy}
+          busy={busy}
+          onChange={(value) => save('CHAT', value)}
+        />
       )}
-      <View style={styles.card}>
-        <Pressable
-          style={styles.row}
-          accessibilityRole="switch"
-          accessibilityLabel="Pause all chat notifications"
-          accessibilityState={{
-            checked: settings.data?.isPaused === true,
-            disabled: !available || busy,
-            busy,
-          }}
-          disabled={!available || busy}
-          onPress={() => save('PAUSE', !settings.data?.isPaused)}
-        >
-          <AppText variant="button" style={styles.label}>
-            Pause all chat notifications
-          </AppText>
-          <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-          >
-            <Switch
-              value={settings.data?.isPaused === true}
-              disabled={!available || busy}
-              trackColor={{ false: colors.border, true: colors.plum }}
-            />
-          </View>
-        </Pressable>
-        <AppText variant="caption">
-          Pausing keeps your individual chat choices. Resuming won’t replay missed alerts.
-        </AppText>
-      </View>
+      <SwitchCard
+        label="Pause all chat notifications"
+        caption="Pausing keeps your individual chat choices. Resuming won’t replay missed alerts."
+        checked={settings.data?.isPaused === true}
+        disabled={!available || busy}
+        busy={busy}
+        onChange={(value) => save('PAUSE', value)}
+      />
       <AppText variant="caption">
         When push is connected, alerts will say “New message on Merge.” No names or message
         previews.
@@ -256,6 +194,50 @@ export function NotificationSettingsSheet({
         />
       )}
     </DiscoverySheet>
+  );
+}
+function SwitchCard({
+  label,
+  caption,
+  checked,
+  disabled,
+  busy,
+  onChange,
+}: {
+  label: string;
+  caption: string;
+  checked: boolean;
+  disabled: boolean;
+  busy: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <View style={styles.card}>
+      <Pressable
+        style={styles.row}
+        accessibilityRole="switch"
+        accessibilityLabel={label}
+        accessibilityState={{ checked, disabled, busy }}
+        disabled={disabled}
+        onPress={() => onChange(!checked)}
+      >
+        <AppText variant="button" style={styles.label}>
+          {label}
+        </AppText>
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Switch
+            value={checked}
+            disabled={disabled}
+            trackColor={{ false: colors.border, true: colors.plum }}
+          />
+        </View>
+      </Pressable>
+      <AppText variant="caption">{caption}</AppText>
+    </View>
   );
 }
 const styles = StyleSheet.create({

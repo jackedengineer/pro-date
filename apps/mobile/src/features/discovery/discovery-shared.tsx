@@ -1,6 +1,8 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import type { ComponentProps } from 'react';
+import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import Heart from 'lucide-react-native/icons/heart';
 import { AppText } from '../../components/app-text';
+import { TextField } from '../../components/text-field';
 import { colors, hairline, radii, spacing } from '../../theme/tokens';
 
 export function QuietButton({
@@ -53,6 +55,19 @@ export function EmptyState({ title, body }: { title: string; body: string }) {
     </View>
   );
 }
+/** A free-text answer whose return key closes the keyboard instead of adding a line. */
+export function CommentField(props: ComponentProps<typeof TextField>) {
+  return (
+    <TextField
+      multiline
+      style={sharedStyles.commentField}
+      returnKeyType="done"
+      submitBehavior="blurAndSubmit"
+      onSubmitEditing={() => Keyboard.dismiss()}
+      {...props}
+    />
+  );
+}
 export const sharedStyles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
   stack: { gap: spacing.md },
@@ -88,6 +103,13 @@ export const sharedStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.sm,
+  },
+  commentField: {
+    minHeight: 120,
+    padding: spacing.md,
+    fontSize: 16,
+    lineHeight: 25,
+    textAlignVertical: 'top',
   },
   card: {
     backgroundColor: colors.surface,

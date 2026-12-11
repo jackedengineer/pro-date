@@ -1,30 +1,13 @@
 import type { Conversation } from '@pro-date/contracts';
 import { buildMergedInboxRows } from './merged-inbox-model';
+import { conversation as untouched, message, owner } from './messaging-test-support';
 
-const owner = '10000000-0000-4000-8000-000000000001';
-const member = '10000000-0000-4000-8000-000000000002';
-const untouched: Conversation = {
-  id: '10000000-0000-4000-8000-000000000003',
-  member: { userId: member, displayName: 'Avery', photoUrl: null },
-  createdAt: '2026-10-08T00:00:00.000Z',
-  activityAt: '2026-10-08T00:00:00.000Z',
-  lastMessage: null,
-};
-function withMessage(senderId: string, sequence = 1): Conversation {
-  return {
-    ...untouched,
-    activityAt: '2026-10-08T01:00:00.000Z',
-    lastMessage: {
-      id: owner,
-      clientId: member,
-      conversationId: untouched.id,
-      senderId,
-      sequence,
-      body: 'What are you building outside work?',
-      createdAt: '2026-10-08T01:00:00.000Z',
-    },
-  };
-}
+const member = untouched.member.userId;
+const withMessage = (senderId: string, sequence = 1): Conversation => ({
+  ...untouched,
+  activityAt: '2026-10-08T01:00:00.000Z',
+  lastMessage: { ...message(sequence), senderId },
+});
 const entries = (conversations: Conversation[], viewer = owner) =>
   buildMergedInboxRows(conversations, viewer).filter((row) => row.type === 'conversation');
 

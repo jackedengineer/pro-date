@@ -1,6 +1,6 @@
 import type { DiscoveryProfile, PullRequestTarget } from '@pro-date/contracts';
 import { Image } from 'expo-image';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import X from 'lucide-react-native/icons/x';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -16,6 +16,7 @@ import { EmptyState, ErrorNotice, QuietButton, sharedStyles } from './discovery-
 import { ProfileSafetySheet } from './profile-safety-sheet';
 import { PullRequestComposer } from './pull-request-composer';
 import { usePagedCollection } from './use-paged-collection';
+import { useSubmission } from './use-submission';
 
 const identifyProfile = (profile: DiscoveryProfile) => profile.userId;
 export function DiscoveryFeed({
@@ -40,35 +41,21 @@ export function DiscoveryFeed({
   }, [nextPhoto]);
   const [target, setTarget] = useState<PullRequestTarget | null>(null);
   const [showSafety, setShowSafety] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const passing = useRef(false);
+  const { busy, error, setError, run } = useSubmission(
+    'Couldn’t move to the next profile. Try again.',
+  );
   const reducedMotion = useReducedMotionPreference();
   const advance = async (id: string) => {
     list.remove(id);
     if (list.items.length === 1 && list.hasMore) await list.loadMore();
   };
-  const pass = async () => {
-    if (profile === undefined || passing.current) return;
-    passing.current = true;
-    setBusy(true);
-    setActionError(null);
-    setNotice(null);
-    try {
-      await actions.pass(profile.userId);
-      await advance(profile.userId);
-    } catch (failure: unknown) {
-      setActionError(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t move to the next profile. Try again.',
-      );
-    } finally {
-      passing.current = false;
-      setBusy(false);
-    }
-  };
+  const pass = (id: string) =>
+    run(async () => {
+      setNotice(null);
+      await actions.pass(id);
+      await advance(id);
+    });
   return (
     <View style={styles.feed}>
       <ScrollView
@@ -81,7 +68,7 @@ export function DiscoveryFeed({
             {notice}
           </AppText>
         )}
-        <ErrorNotice message={list.error ?? actionError} />
+        <ErrorNotice message={list.error ?? error} />
         {list.loading ? (
           <View accessibilityRole="progressbar" style={styles.loading}>
             <ActivityIndicator color={colors.plum} />
@@ -115,7 +102,7 @@ export function DiscoveryFeed({
                   ? undefined
                   : (value) => {
                       setTarget(value);
-                      setActionError(null);
+                      setError(null);
                     }
               }
             />
@@ -128,7 +115,7 @@ export function DiscoveryFeed({
               onPress={() => setShowSafety(true)}
               disabled={busy}
             />
-            {list.error === null && actionError === null ? null : (
+            {list.error === null && error === null ? null : (
               <QuietButton label="Refresh discovery" onPress={() => void list.refresh()} />
             )}
           </Animated.View>
@@ -142,7 +129,7 @@ export function DiscoveryFeed({
           accessibilityState={{ disabled: busy || list.loading, busy }}
           disabled={busy || list.loading}
           hitSlop={8}
-          onPress={() => void pass()}
+          onPress={() => void pass(profile.userId)}
           style={[styles.pass, (busy || list.loading) && styles.passDisabled]}
           pressedStyle={styles.passPressed}
         >

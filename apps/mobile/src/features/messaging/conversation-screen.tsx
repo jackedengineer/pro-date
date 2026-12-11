@@ -1,5 +1,6 @@
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { Image } from 'expo-image';
+import { errorText } from '../../api/error-text';
 import { BackIcon } from '../../components/back-icon';
 import Ellipsis from 'lucide-react-native/icons/ellipsis';
 import { IconButton } from '../../components/icon-button';
@@ -90,20 +91,15 @@ export function ConversationScreen({ id }: { id: string }) {
   } | null>(null);
   useEffect(() => runtime!.watch(id), [runtime, id]);
   const handleFailure = useCallback(
-    (failure: unknown) =>
-      setActionError(failure instanceof Error ? failure.message : 'Couldn’t save this change.'),
+    (failure: unknown) => setActionError(errorText(failure, 'Couldn’t save this change.')),
     [],
   );
   const retry = useCallback(
-    (clientId: string) => {
-      void thread.retry(clientId).catch(handleFailure);
-    },
+    (clientId: string) => void thread.retry(clientId).catch(handleFailure),
     [thread, handleFailure],
   );
   const remove = useCallback(
-    (clientId: string) => {
-      void thread.remove(clientId).catch(handleFailure);
-    },
+    (clientId: string) => void thread.remove(clientId).catch(handleFailure),
     [thread, handleFailure],
   );
   const send = useCallback((body: string) => thread.send(body), [thread]);
@@ -122,9 +118,7 @@ export function ConversationScreen({ id }: { id: string }) {
     [thread, reducedMotion],
   );
   const refreshReaction = useCallback(
-    (messageId: string) => {
-      void thread.refreshReaction(messageId);
-    },
+    (messageId: string) => void thread.refreshReaction(messageId),
     [thread],
   );
   const renderMessage = useCallback(
@@ -196,7 +190,7 @@ export function ConversationScreen({ id }: { id: string }) {
             </AppText>
           </View>
           {!state.unavailable && state.conversation !== null ? (
-            <NotificationSettingsButton runtime={runtime!} conversationId={id} compact />
+            <NotificationSettingsButton runtime={runtime!} conversationId={id} />
           ) : null}
           {state.conversation === null ? null : (
             <IconButton
@@ -231,9 +225,7 @@ export function ConversationScreen({ id }: { id: string }) {
                     {
                       text: 'Unmatch',
                       style: 'destructive',
-                      onPress: () => {
-                        void endConnection().catch(handleFailure);
-                      },
+                      onPress: () => void endConnection().catch(handleFailure),
                     },
                   ],
                 )
@@ -279,9 +271,7 @@ export function ConversationScreen({ id }: { id: string }) {
             <View style={styles.jump}>
               <QuietButton
                 label="Jump to latest"
-                onPress={() => {
-                  void list.current?.scrollToEnd({ animated: !reducedMotion });
-                }}
+                onPress={() => void list.current?.scrollToEnd({ animated: !reducedMotion })}
               />
             </View>
           ) : null}

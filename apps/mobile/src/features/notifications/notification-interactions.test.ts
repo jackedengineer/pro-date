@@ -107,16 +107,11 @@ describe('private notification presentation and navigation', () => {
   });
   it('does not navigate after an account switch or a newer tap interrupts authorization', async () => {
     const test = setup();
-    let complete: (() => void) | undefined;
-    test.conversation.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          complete = resolve;
-        }),
-    );
+    const lookup = Promise.withResolvers<void>();
+    test.conversation.mockReturnValue(lookup.promise);
     test.controller.receive(payload);
     test.setRuntime(null);
-    complete!();
+    lookup.resolve();
     await flush();
     expect(test.openConversation).not.toHaveBeenCalled();
     expect(test.openInbox).not.toHaveBeenCalled();

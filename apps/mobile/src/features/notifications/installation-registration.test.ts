@@ -45,7 +45,10 @@ function setup() {
     revoke,
     write,
     read,
+    uuid,
+    registration: createInstallationRegistration(ports),
     getStored: () => stored,
+    saved: () => JSON.parse(stored!) as unknown,
     setOwner: (value: string | null) => {
       current = value;
     },
@@ -56,8 +59,7 @@ function setup() {
 }
 describe('secure installation operations', () => {
   it('renews only an explicitly consented current-owner registration, not a pending revocation', async () => {
-    const test = setup();
-    const registration = createInstallationRegistration(test.ports);
+    const { registration, ...test } = setup();
     expect(await registration.hasConsent(owner)).toBe(false);
     test.register.mockRejectedValueOnce(new Error('Unknown outcome'));
     await expect(registration.register(owner, desired)).rejects.toThrow('Unknown outcome');
@@ -71,8 +73,7 @@ describe('secure installation operations', () => {
     expect(await registration.hasConsent(other)).toBe(false);
   });
   it('rejects a session switch during cached revocation lookup', async () => {
-    const test = setup();
-    const registration = createInstallationRegistration(test.ports);
+    const { registration, ...test } = setup();
     await registration.register(owner, desired);
     await registration.revoke(owner);
     test.read.mockImplementation(() => {
@@ -83,93 +84,82 @@ describe('secure installation operations', () => {
     expect(test.revoke).toHaveBeenCalledTimes(1);
   });
   it('does not acknowledge an inconsistent revocation response', async () => {
-    const test = setup();
-    const registration = createInstallationRegistration(test.ports);
+    const { registration, ...test } = setup();
     await registration.register(owner, desired);
     test.revoke.mockResolvedValue({ ...receipt, version: 2, isRegistered: true });
     await expect(registration.revoke(owner)).rejects.toThrow('registration version');
-    expect(JSON.parse(test.getStored()!) as unknown).toMatchObject({
+    expect(test.saved()).toMatchObject({
       version: 1,
       pending: { action: 'REVOKE' },
     });
   });
   it('persists a 256-bit binding and stable operation before remote registration', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.register.mockImplementation(() => {
       expect(test.getStored()).toContain(operation);
       expect(test.getStored()).toContain('11'.repeat(32));
       return Promise.resolve(receipt);
     });
-    await expect(
-      createInstallationRegistration(test.ports).register(owner, desired),
-    ).resolves.toEqual(receipt);
+    await expect(registration.register(owner, desired)).resolves.toEqual(receipt);
     expect(test.register.mock.calls[0]?.[1]).toEqual({
       ...desired,
       bindingSecret: '11'.repeat(32),
       expectedVersion: 0,
       operationId: operation,
     });
-    expect(JSON.parse(test.getStored()!) as unknown).toMatchObject({
+    expect(test.saved()).toMatchObject({
       version: 1,
       pending: null,
       ownerId: owner,
     });
   });
   it('reuses the exact persisted operation after a timeout and process restart', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.register.mockRejectedValueOnce(new Error('Timed out'));
-    await expect(
-      createInstallationRegistration(test.ports).register(owner, desired),
-    ).rejects.toThrow('Timed out');
+    await expect(registration.register(owner, desired)).rejects.toThrow('Timed out');
     const firstBody = test.register.mock.calls[0]?.[1];
     await createInstallationRegistration(test.ports).register(owner, desired);
     expect(test.register.mock.calls[1]?.[1]).toEqual(firstBody);
-    expect(test.ports.uuid).toHaveBeenCalledTimes(2);
+    expect(test.uuid).toHaveBeenCalledTimes(2);
   });
   it('does not send or bind if secure persistence fails', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.write.mockRejectedValueOnce(new Error('Keychain locked'));
-    await expect(
-      createInstallationRegistration(test.ports).register(owner, desired),
-    ).rejects.toThrow('Keychain locked');
+    await expect(registration.register(owner, desired)).rejects.toThrow('Keychain locked');
     expect(test.register).not.toHaveBeenCalled();
   });
   it('recovers the same request if acknowledgement persistence fails', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.write
       .mockImplementationOnce((value) => Promise.resolve(test.setStored(value)))
       .mockImplementationOnce((value) => Promise.resolve(test.setStored(value)))
       .mockRejectedValueOnce(new Error('Keychain locked'));
-    const registration = createInstallationRegistration(test.ports);
     await expect(registration.register(owner, desired)).rejects.toThrow('Keychain locked');
     await registration.register(owner, desired);
     expect(test.register.mock.calls[1]?.[1]).toEqual(test.register.mock.calls[0]?.[1]);
   });
   it('never retries an unknown previous-owner operation with another account’s credentials', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.register.mockRejectedValueOnce(new Error('Unknown'));
-    const registration = createInstallationRegistration(test.ports);
     await expect(registration.register(owner, desired)).rejects.toThrow('Unknown');
     test.setOwner(other);
     await expect(registration.register(other, desired)).rejects.toThrow('previous account');
     expect(test.register).toHaveBeenCalledTimes(1);
   });
   it('saves a late acknowledgement for CAS but never reports success to the old session', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.register.mockImplementation(() => {
       test.setOwner(other);
       return Promise.resolve(receipt);
     });
-    const registration = createInstallationRegistration(test.ports);
     await expect(registration.register(owner, desired)).rejects.toThrow('session changed');
-    expect(JSON.parse(test.getStored()!) as unknown).toMatchObject({ version: 1, pending: null });
+    expect(test.saved()).toMatchObject({ version: 1, pending: null });
     test.register.mockResolvedValue({ ...receipt, version: 2 });
     await registration.register(other, desired);
     expect(test.register.mock.calls[1]?.[1]).toMatchObject({ expectedVersion: 1 });
   });
   it('serializes registrations and avoids unchanged renewals within a day', async () => {
-    const test = setup();
-    const registration = createInstallationRegistration(test.ports);
+    const { registration, ...test } = setup();
     await Promise.all([
       registration.register(owner, desired),
       registration.register(owner, desired),
@@ -185,17 +175,14 @@ describe('secure installation operations', () => {
     expect(test.register).toHaveBeenCalledTimes(2);
   });
   it('rejects corrupted storage instead of silently abandoning the binding', async () => {
-    const test = setup();
+    const { registration, ...test } = setup();
     test.setStored('{bad');
-    await expect(
-      createInstallationRegistration(test.ports).register(owner, desired),
-    ).rejects.toThrow('registration storage');
+    await expect(registration.register(owner, desired)).rejects.toThrow('registration storage');
     expect(test.register).not.toHaveBeenCalled();
-    expect(test.ports.uuid).not.toHaveBeenCalled();
+    expect(test.uuid).not.toHaveBeenCalled();
   });
   it('settles an unknown registration before revocation, without losing its version', async () => {
-    const test = setup();
-    const registration = createInstallationRegistration(test.ports);
+    const { registration, ...test } = setup();
     test.register.mockRejectedValueOnce(new Error('Unknown'));
     await expect(registration.register(owner, desired)).rejects.toThrow('Unknown');
     await expect(registration.revoke(owner)).resolves.toMatchObject({
@@ -206,15 +193,14 @@ describe('secure installation operations', () => {
     expect(test.getStored()).not.toContain(desired.token);
   });
   it('does nothing on sign-out when this installation was never registered', async () => {
-    const test = setup();
-    await expect(createInstallationRegistration(test.ports).revoke(owner)).resolves.toBeNull();
+    const { registration, ...test } = setup();
+    await expect(registration.revoke(owner)).resolves.toBeNull();
     expect(test.register).not.toHaveBeenCalled();
     expect(test.revoke).not.toHaveBeenCalled();
     expect(test.write).not.toHaveBeenCalled();
   });
   it('keeps an unconfirmed revocation for safe retry without claiming it succeeded', async () => {
-    const test = setup();
-    const registration = createInstallationRegistration(test.ports);
+    const { registration, ...test } = setup();
     await registration.register(owner, desired);
     test.revoke.mockRejectedValueOnce(new Error('Offline'));
     await expect(registration.revoke(owner)).rejects.toThrow('Offline');

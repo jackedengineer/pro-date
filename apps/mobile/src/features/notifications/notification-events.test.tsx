@@ -52,9 +52,7 @@ function setup(runtimeAvailable = true) {
       conversation: jest.fn().mockResolvedValue({ isEnabled: true }),
     },
   } as unknown as MessagingRuntime;
-  jest
-    .mocked(useMessaging)
-    .mockReturnValue({ runtime: runtimeAvailable ? runtime : null, error: null, retry: jest.fn() });
+  signedInto(runtimeAvailable ? runtime : null);
   const remove = jest.fn();
   jest.mocked(Notifications.addNotificationResponseReceivedListener).mockReturnValue({ remove });
   jest.mocked(Notifications.getLastNotificationResponse).mockReturnValue(null);
@@ -67,27 +65,29 @@ afterEach(async () => {
   jest.restoreAllMocks();
   jest.clearAllMocks();
 });
+/** What the registered handler decides for a notification showing this text. */
+async function present(text: { title?: string; body: string }) {
+  await render(<NotificationEvents load={load} />);
+  await waitFor(() => expect(Notifications.setNotificationHandler).toHaveBeenCalled());
+  const handler = jest.mocked(Notifications.setNotificationHandler).mock.calls[0]![0]!;
+  const { request } = notification;
+  return handler.handleNotification({
+    ...notification,
+    request: { ...request, content: { ...request.content, ...text } },
+  });
+}
+const signedInto = (runtime: MessagingRuntime | null) =>
+  jest.mocked(useMessaging).mockReturnValue({ runtime, error: null, retry: jest.fn() });
 describe('SDK notification event wiring', () => {
   it.each(['Merge', 'ProDate'])(
     'accepts generic %s notifications during the rename transition',
     async (brand) => {
       setup();
-      await render(<NotificationEvents load={load} />);
-      await waitFor(() => expect(Notifications.setNotificationHandler).toHaveBeenCalled());
-      const handler = jest.mocked(Notifications.setNotificationHandler).mock.calls[0]![0]!;
-      expect(
-        await handler.handleNotification({
-          ...notification,
-          request: {
-            ...notification.request,
-            content: {
-              ...notification.request.content,
-              title: brand,
-              body: `New message on ${brand}.`,
-            },
-          },
-        }),
-      ).toMatchObject({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true });
+      expect(await present({ title: brand, body: `New message on ${brand}.` })).toMatchObject({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+      });
     },
   );
   it('removes the listener even if the initial native response lookup fails', async () => {
@@ -132,26 +132,13 @@ describe('SDK notification event wiring', () => {
     const view = await render(<NotificationEvents load={load} />);
     await waitFor(() => expect(Notifications.clearLastNotificationResponse).toHaveBeenCalled());
     expect(router.push).not.toHaveBeenCalled();
-    jest
-      .mocked(useMessaging)
-      .mockReturnValue({ runtime: test.runtime, error: null, retry: jest.fn() });
+    signedInto(test.runtime);
     await view.rerender(<NotificationEvents load={load} />);
     await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
   });
   it('suppresses private/forged visible text even when routing identifiers look valid', async () => {
     setup();
-    await render(<NotificationEvents load={load} />);
-    await waitFor(() => expect(Notifications.setNotificationHandler).toHaveBeenCalled());
-    const handler = jest.mocked(Notifications.setNotificationHandler).mock.calls[0]![0]!;
-    expect(
-      await handler.handleNotification({
-        ...notification,
-        request: {
-          ...notification.request,
-          content: { ...notification.request.content, body: 'private message body' },
-        },
-      }),
-    ).toMatchObject({
+    expect(await present({ body: 'private message body' })).toMatchObject({
       shouldShowBanner: false,
       shouldShowList: false,
       shouldPlaySound: false,

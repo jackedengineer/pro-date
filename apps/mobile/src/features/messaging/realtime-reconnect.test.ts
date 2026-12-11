@@ -1,15 +1,16 @@
-import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { RealtimeReconnect } from './realtime-reconnect';
 
-afterEach(() => {
-  jest.useRealTimers();
-});
+function setup() {
+  const connect = jest.fn();
+  const recovery = new RealtimeReconnect({ connect, disconnect: jest.fn(), random: () => 0.5 });
+  return { connect, recovery };
+}
+beforeEach(() => void jest.useFakeTimers());
+afterEach(() => void jest.useRealTimers());
 describe('bounded socket admission recovery', () => {
   it('does not automatically retry rejected credentials, but allows foreground recovery', () => {
-    jest.useFakeTimers();
-    const connect = jest.fn();
-    const disconnect = jest.fn();
-    const recovery = new RealtimeReconnect({ connect, disconnect, random: () => 0.5 });
+    const { connect, recovery } = setup();
     recovery.setAvailable(true);
     recovery.rejected({ data: { code: 'AUTH_REQUIRED' } }, false);
     jest.advanceTimersByTime(300_000);
@@ -20,9 +21,7 @@ describe('bounded socket admission recovery', () => {
     recovery.dispose();
   });
   it('honors server backoff, stops at eight failures and cancels background retries', () => {
-    jest.useFakeTimers();
-    const connect = jest.fn();
-    const recovery = new RealtimeReconnect({ connect, disconnect: jest.fn(), random: () => 0.5 });
+    const { connect, recovery } = setup();
     recovery.setAvailable(true);
     recovery.rejected({ data: { code: 'SERVER_BUSY', retryAfterMs: 60_000 } }, false);
     jest.advanceTimersByTime(59_999);
@@ -43,9 +42,7 @@ describe('bounded socket admission recovery', () => {
     recovery.dispose();
   });
   it('leaves network transport recovery to Socket.IO and fails closed on unknown admission errors', () => {
-    jest.useFakeTimers();
-    const connect = jest.fn();
-    const recovery = new RealtimeReconnect({ connect, disconnect: jest.fn() });
+    const { connect, recovery } = setup();
     recovery.setAvailable(true);
     recovery.rejected(new Error('network'), true);
     jest.advanceTimersByTime(300_000);

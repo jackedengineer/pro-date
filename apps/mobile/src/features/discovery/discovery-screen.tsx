@@ -25,7 +25,6 @@ const tabs = [
   { id: 'merged', label: 'Merged', icon: GitMerge },
   { id: 'profile', label: 'Profile', icon: UserRound },
 ] as const satisfies readonly { id: DiscoveryTab; label: string; icon: unknown }[];
-export type { DiscoveryTab };
 const titles: Record<DiscoveryTab, string> = {
   discover: 'Merge',
   requests: 'Pull requests',

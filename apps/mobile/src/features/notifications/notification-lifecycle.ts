@@ -2,6 +2,7 @@ import type { DevicePushToken } from 'expo-notifications';
 import type { NotificationsApi } from '../../api/notifications';
 import type { createInstallationRegistration } from './installation-registration';
 import type { NotificationDevice } from './notification-device';
+import { withDeadline } from './with-deadline';
 
 export type NotificationStatus =
   'SETUP_PENDING' | 'PERMISSION_REQUIRED' | 'DENIED' | 'UNAVAILABLE' | 'CHECKING' | 'READY';
@@ -32,9 +33,11 @@ export class NotificationLifecycle {
   private current = () =>
     !this.disposed && !this.suspended && this.ports.currentOwner() === this.ports.ownerId;
   private publish(status: NotificationStatus) {
-    if (!this.current()) return;
-    this.status = status;
-    for (const listener of this.listeners) listener();
+    if (this.current()) {
+      this.status = status;
+      for (const listener of this.listeners) listener();
+    }
+    return status;
   }
   enable = () => this.run(true);
   refresh = (token?: DevicePushToken) => {
@@ -58,43 +61,31 @@ export class NotificationLifecycle {
   private async check(explicit: boolean, token?: DevicePushToken): Promise<NotificationStatus> {
     this.publish('CHECKING');
     try {
-      if (!this.ports.device.supported) {
-        this.publish('SETUP_PENDING');
-        return 'SETUP_PENDING';
-      }
+      if (!this.ports.device.supported) return this.publish('SETUP_PENDING');
       const settings = await this.ports.settings();
       if (!this.current()) return 'UNAVAILABLE';
-      if (!settings.isAvailable || !settings.isDeliveryReady) {
-        this.publish('SETUP_PENDING');
-        return 'SETUP_PENDING';
-      }
-      if (!explicit && !(await this.ports.registration.hasConsent(this.ports.ownerId))) {
-        this.publish('PERMISSION_REQUIRED');
-        return 'PERMISSION_REQUIRED';
-      }
+      if (!settings.isAvailable || !settings.isDeliveryReady) return this.publish('SETUP_PENDING');
+      if (!explicit && !(await this.ports.registration.hasConsent(this.ports.ownerId)))
+        return this.publish('PERMISSION_REQUIRED');
       if (!this.current()) return 'UNAVAILABLE';
       const result = await this.ports.device.prepare(explicit, this.current, token);
       if (!this.current()) return 'UNAVAILABLE';
       if (result.status !== 'READY') {
         if (result.status === 'DENIED' || result.status === 'PERMISSION_REQUIRED')
           await this.ports.registration.revoke(this.ports.ownerId);
-        this.publish(result.status);
-        return result.status;
+        return this.publish(result.status);
       }
       const receipt = await this.ports.registration.register(
         this.ports.ownerId,
         result.registration,
       );
       if (!this.current()) return 'UNAVAILABLE';
-      const status = receipt.isRegistered ? 'READY' : 'UNAVAILABLE';
-      this.publish(status);
-      return status;
+      return this.publish(receipt.isRegistered ? 'READY' : 'UNAVAILABLE');
     } catch {
-      this.publish('UNAVAILABLE');
-      return 'UNAVAILABLE';
+      return this.publish('UNAVAILABLE');
     }
   }
-  async beforeSignOut(): Promise<boolean> {
+  beforeSignOut(): Promise<boolean> {
     this.suspended = true;
     this.status = 'UNAVAILABLE';
     for (const listener of this.listeners) listener();
@@ -112,17 +103,7 @@ export class NotificationLifecycle {
         return false;
       }
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        revoke(),
-        new Promise<false>((resolve) => {
-          timer = setTimeout(() => resolve(false), 3_000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return withDeadline(revoke(), 3_000, () => false);
   }
   dispose() {
     this.disposed = true;

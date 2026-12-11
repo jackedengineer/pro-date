@@ -51,18 +51,19 @@ export function createDiscoveryApi(options: ApiOptions): DiscoveryActions {
     });
   const pagePath = (path: string, cursor?: string) =>
     cursor === undefined ? path : `${path}?cursor=${encodeURIComponent(cursor)}`;
+  const act = async (path: string, body: object) => {
+    await request(path, actionResponseSchema, 'PUT', body);
+  };
   return {
     browse(filters, cursor) {
-      const values = discoveryQuerySchema.parse({
-        ...filters,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
+      const page = cursor === undefined ? {} : { cursor };
+      const values = discoveryQuerySchema.parse({ ...filters, ...page });
       const params = new URLSearchParams({
         limit: values.limit.toString(),
         radiusKm: values.radiusKm.toString(),
         minAge: values.minAge.toString(),
         maxAge: values.maxAge.toString(),
-        ...(cursor === undefined ? {} : { cursor }),
+        ...page,
       });
       return request(`discovery?${params.toString()}`, discoveryResponseSchema);
     },
@@ -76,14 +77,8 @@ export function createDiscoveryApi(options: ApiOptions): DiscoveryActions {
           decision,
         })
       ).data,
-    pass: async (userId) => {
-      await request('passes', actionResponseSchema, 'PUT', { userId });
-    },
-    block: async (userId) => {
-      await request('blocks', actionResponseSchema, 'PUT', { userId });
-    },
-    report: async (input) => {
-      await request('reports', actionResponseSchema, 'PUT', input);
-    },
+    pass: (userId) => act('passes', { userId }),
+    block: (userId) => act('blocks', { userId }),
+    report: (input) => act('reports', input),
   };
 }

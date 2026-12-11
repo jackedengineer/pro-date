@@ -1,4 +1,5 @@
 import { onlineManager } from '@tanstack/react-query';
+import type { DevicePushToken } from 'expo-notifications';
 import {
   createContext,
   useContext,
@@ -51,9 +52,9 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     if (lifecycle === null) return;
     lifecycle.activate();
     let closed = false;
-    const refresh = () => {
+    const refresh = (token?: DevicePushToken) => {
       if (!closed && AppState.currentState === 'active' && onlineManager.isOnline())
-        void lifecycle.refresh();
+        void lifecycle.refresh(token);
     };
     const app = AppState.addEventListener('change', (state) => {
       if (state === 'active') refresh();
@@ -63,10 +64,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     });
     let removeToken = () => {};
     void notificationDevice
-      .listenTokens((token) => {
-        if (!closed && AppState.currentState === 'active' && onlineManager.isOnline())
-          void lifecycle.refresh(token);
-      })
+      .listenTokens(refresh)
       .then((remove) => {
         if (closed) remove();
         else removeToken = remove;

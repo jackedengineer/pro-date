@@ -9,6 +9,13 @@ import { MessageReactions } from './message-reactions';
 import type { ReactionKind } from '@pro-date/contracts';
 import type { MessageAnchor } from './reaction-picker-layout';
 
+const statusLabels: Record<ChatRow['status'], string> = {
+  saving: 'Saving…',
+  queued: 'Queued',
+  sending: 'Sending…',
+  sent: 'Sent',
+  failed: 'Not sent',
+};
 export const MessageBubble = memo(function MessageBubble({
   row,
   mine,
@@ -35,9 +42,9 @@ export const MessageBubble = memo(function MessageBubble({
   refreshReaction: (id: string) => void;
 }) {
   const bubble = useRef<ViewInstance>(null);
+  const { messageId } = row;
   const openActions = () => {
-    if (row.messageId === null) return;
-    const messageId = row.messageId;
+    if (messageId === null) return;
     if (actions === null) {
       reply?.(messageId);
       return;
@@ -56,16 +63,6 @@ export const MessageBubble = memo(function MessageBubble({
     hour: 'numeric',
     minute: '2-digit',
   });
-  const state =
-    row.status === 'sent'
-      ? 'Sent'
-      : row.status === 'saving'
-        ? 'Saving…'
-        : row.status === 'sending'
-          ? 'Sending…'
-          : row.status === 'failed'
-            ? 'Not sent'
-            : 'Queued';
   const content = (
     <View style={[styles.row, mine ? styles.right : styles.left]}>
       <Pressable
@@ -73,22 +70,21 @@ export const MessageBubble = memo(function MessageBubble({
         style={[styles.bubble, mine ? styles.outgoing : styles.incoming]}
         accessible
         accessibilityActions={[
-          ...(reply === null || row.messageId === null ? [] : [{ name: 'reply', label: 'Reply' }]),
-          ...(actions === null || row.messageId === null
+          ...(reply === null || messageId === null ? [] : [{ name: 'reply', label: 'Reply' }]),
+          ...(actions === null || messageId === null
             ? []
             : [{ name: 'react', label: 'React to message' }]),
         ]}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'reply' && row.messageId !== null)
-            reply?.(row.messageId);
-          if (event.nativeEvent.actionName === 'react' && row.messageId !== null)
-            actions?.(row.messageId);
+        onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+          if (messageId === null) return;
+          if (actionName === 'reply') reply?.(messageId);
+          if (actionName === 'react') actions?.(messageId);
         }}
         onLongPress={
-          row.messageId !== null && (actions !== null || reply !== null) ? openActions : undefined
+          messageId !== null && (actions !== null || reply !== null) ? openActions : undefined
         }
         accessibilityHint={
-          row.messageId === null
+          messageId === null
             ? undefined
             : actions !== null
               ? 'Long press for reactions and message actions'
@@ -101,7 +97,7 @@ export const MessageBubble = memo(function MessageBubble({
         <AppText style={mine ? styles.light : undefined}>{row.body}</AppText>
         <AppText variant="caption" style={[styles.meta, mine && styles.lightMeta]}>
           {time}
-          {mine ? ` · ${state}` : ''}
+          {mine ? ` · ${statusLabels[row.status]}` : ''}
         </AppText>
       </Pressable>
       <MessageReactions
@@ -138,8 +134,8 @@ export const MessageBubble = memo(function MessageBubble({
       ) : null}
     </View>
   );
-  return reply !== null && row.messageId !== null ? (
-    <SwipeToReply messageId={row.messageId} onReply={reply} reducedMotion={reducedMotion}>
+  return reply !== null && messageId !== null ? (
+    <SwipeToReply messageId={messageId} onReply={reply} reducedMotion={reducedMotion}>
       {content}
     </SwipeToReply>
   ) : (

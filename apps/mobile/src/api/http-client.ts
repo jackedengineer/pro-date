@@ -1,6 +1,6 @@
 import { apiErrorResponseSchema } from '@pro-date/contracts';
 import type { z } from 'zod';
-import type { GetSessionToken } from './request';
+import type { ApiOptions } from './request';
 
 export class ApiRequestError extends Error {
   constructor(
@@ -13,22 +13,24 @@ export class ApiRequestError extends Error {
     this.name = 'ApiRequestError';
   }
 }
-interface Options {
-  apiBaseUrl: string;
-  getToken: GetSessionToken;
-  fetchImplementation?: typeof fetch;
+/** No answer arrived, so the same request is worth sending again. */
+const unanswered = (message: string, code: string) => new ApiRequestError(message, 0, code, true);
+
+export interface HttpClientOptions extends ApiOptions {
   timeoutMs?: number;
 }
+type Init = Omit<RequestInit, 'signal'> & { signal?: AbortSignal | undefined };
+
 export function createHttpClient({
   apiBaseUrl,
   getToken,
   fetchImplementation = fetch,
   timeoutMs = 12_000,
-}: Options) {
+}: HttpClientOptions) {
   return async function request<T>(
     path: string,
     schema: z.ZodType<T>,
-    init: RequestInit = {},
+    init: Init = {},
   ): Promise<T> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -38,11 +40,9 @@ export function createHttpClient({
         'abort',
         () =>
           reject(
-            new ApiRequestError(
+            unanswered(
               'Connection interrupted. Your queued message is safe on this device.',
-              0,
               'INTERRUPTED',
-              true,
             ),
           ),
         { once: true },
@@ -53,20 +53,14 @@ export function createHttpClient({
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(
-          new ApiRequestError(
-            'Taking longer than expected. We’ll retry your queued message.',
-            0,
-            'TIMEOUT',
-            true,
-          ),
+          unanswered('Taking longer than expected. We’ll retry your queued message.', 'TIMEOUT'),
         );
         controller.abort();
       }, timeoutMs);
     });
     const operation = async () => {
       const token = await getToken();
-      if (controller.signal.aborted)
-        throw new ApiRequestError('Request interrupted.', 0, 'INTERRUPTED', true);
+      if (controller.signal.aborted) throw unanswered('Request interrupted.', 'INTERRUPTED');
       if (token === null)
         throw new ApiRequestError(
           'Your session expired. Sign in again.',
@@ -84,12 +78,7 @@ export function createHttpClient({
           Authorization: `Bearer ${token}`,
         },
       });
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        body = null;
-      }
+      const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const parsed = apiErrorResponseSchema.safeParse(body);
         throw new ApiRequestError(
@@ -113,15 +102,31 @@ export function createHttpClient({
       return await Promise.race([operation(), deadline, aborted]);
     } catch (failure: unknown) {
       if (failure instanceof ApiRequestError) throw failure;
-      throw new ApiRequestError(
+      throw unanswered(
         'You’re offline or the server is unavailable. Your queued message stays on this device.',
-        0,
         'NETWORK',
-        true,
       );
     } finally {
       clearTimeout(timer);
       init.signal?.removeEventListener('abort', abort);
+    }
+  };
+}
+
+/**
+ * A client for replies whose `data` is all the caller needs. Pass `unconfirmed` for writes that,
+ * unlike message intents, are not in a durable offline queue: it replaces the queued-message text
+ * when no answer arrived.
+ */
+export function createDataClient(options: HttpClientOptions, unconfirmed?: string) {
+  const request = createHttpClient(options);
+  return async <T>(path: string, schema: z.ZodType<{ data: T }>, init?: Init): Promise<T> => {
+    try {
+      return (await request(path, schema, init)).data;
+    } catch (failure: unknown) {
+      if (unconfirmed !== undefined && failure instanceof ApiRequestError && failure.status === 0)
+        throw new ApiRequestError(unconfirmed, 0, failure.code, failure.retryable);
+      throw failure;
     }
   };
 }

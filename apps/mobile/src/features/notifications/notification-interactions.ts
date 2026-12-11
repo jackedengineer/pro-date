@@ -1,5 +1,6 @@
 import { chatNotificationPayloadSchema, type ChatNotificationPayload } from '@pro-date/contracts';
 import type { MessagingRuntime } from '../messaging/messaging-provider';
+import { withDeadline } from './with-deadline';
 
 interface Ports {
   getRuntime: () => MessagingRuntime | null;
@@ -14,19 +15,11 @@ async function bounded<T>(
   ms: number,
   run: () => Promise<T>,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      run(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(new Error('Notification lookup timed out'));
-        }, ms);
-      }),
-    ]);
+    return await withDeadline(run(), ms, () => {
+      throw new Error('Notification lookup timed out');
+    });
   } finally {
-    clearTimeout(timer);
     controller.abort();
   }
 }

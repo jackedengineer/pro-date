@@ -10,6 +10,7 @@ import {
   onlineManager,
   QueryClient,
   QueryClientProvider,
+  type InfiniteData,
 } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import * as Network from 'expo-network';
@@ -78,28 +79,25 @@ export class MessagingRuntime {
     let thread = this.threads.get(id);
     if (thread === undefined) {
       thread = new ChatThread(id, this.ownerId, this.storage, this.api, randomUUID, () => {
-        if (!this.disposed) {
-          if (this.threads.get(id)?.getSnapshot().unavailable) {
-            this.queries.setQueryData<{
-              pages: { data: Conversation[]; nextCursor: string | null }[];
-              pageParams: unknown[];
-            }>(['conversations', this.ownerId], (cached) =>
-              cached === undefined
-                ? undefined
-                : {
-                    ...cached,
-                    pages: cached.pages.map((page) => ({
-                      ...page,
-                      data: page.data.filter((conversation) => conversation.id !== id),
-                    })),
-                  },
-            );
-            // Safety exits must cancel an older response that could restore the removed row.
-            void this.queries.invalidateQueries({ queryKey: ['conversations', this.ownerId] });
-          } else {
-            this.inboxRefresh.request();
-          }
+        if (this.disposed) return;
+        if (!this.threads.get(id)?.getSnapshot().unavailable) {
+          this.inboxRefresh.request();
+          return;
         }
+        const queryKey = ['conversations', this.ownerId];
+        this.queries.setQueryData<InfiniteData<{ data: Conversation[] }>>(queryKey, (cached) =>
+          cached === undefined
+            ? undefined
+            : {
+                ...cached,
+                pages: cached.pages.map((page) => ({
+                  ...page,
+                  data: page.data.filter((conversation) => conversation.id !== id),
+                })),
+              },
+        );
+        // Safety exits must cancel an older response that could restore the removed row.
+        void this.queries.invalidateQueries({ queryKey });
       });
       this.threads.set(id, thread);
       thread.setEnabled(this.enabled);
@@ -210,13 +208,14 @@ function ConfiguredProvider({ children, apiUrl }: PropsWithChildren<{ apiUrl: st
           return;
         }
         if (cancelled || !shouldStart) return;
-        const getToken = async () =>
+        const getToken = async (options?: { skipCache: boolean }) =>
           authRef.current.userId === session && authRef.current.isSignedIn
-            ? authRef.current.getToken()
+            ? authRef.current.getToken(options)
             : null;
+        const api = { apiBaseUrl: apiUrl, getToken };
         let ownerId = await cachedChatOwner(session);
         if (ownerId === null) {
-          const user = await bootstrapChatUser({ apiBaseUrl: apiUrl, getToken });
+          const user = await bootstrapChatUser(api);
           if (user.onboardingStatus !== 'COMPLETE') throw new Error('Complete your profile first.');
           ownerId = user.id;
         }
@@ -228,14 +227,13 @@ function ConfiguredProvider({ children, apiUrl }: PropsWithChildren<{ apiUrl: st
         }
         const runtime = new MessagingRuntime(
           ownerId,
-          createMessagingApi({ apiBaseUrl: apiUrl, getToken }),
-          createDiscoveryApi({ apiBaseUrl: apiUrl, getToken }),
+          createMessagingApi(api),
+          createDiscoveryApi(api),
           storage,
           queries,
-          createNotificationsApi({ apiBaseUrl: apiUrl, getToken }),
+          createNotificationsApi(api),
           createNotificationDevicesApi({
-            apiBaseUrl: apiUrl,
-            getToken,
+            ...api,
             ownerId,
             currentOwner: () => runtimeRef.current?.ownerId ?? null,
           }),
@@ -265,10 +263,7 @@ function ConfiguredProvider({ children, apiUrl }: PropsWithChildren<{ apiUrl: st
         });
         const sessionRefresh = new RealtimeSessionRefresher({
           // A cached token may be the one about to expire, so mint a new one.
-          getFreshToken: async () =>
-            authRef.current.userId === session && authRef.current.isSignedIn
-              ? authRef.current.getToken({ skipCache: true })
-              : null,
+          getFreshToken: () => getToken({ skipCache: true }),
           send: (token) =>
             socket
               .timeout(10_000)
@@ -277,12 +272,8 @@ function ConfiguredProvider({ children, apiUrl }: PropsWithChildren<{ apiUrl: st
         let foreground = AppState.currentState === 'active';
         let online = true;
         const recovery = new RealtimeReconnect({
-          connect: () => {
-            socket.connect();
-          },
-          disconnect: () => {
-            socket.disconnect();
-          },
+          connect: () => void socket.connect(),
+          disconnect: () => void socket.disconnect(),
         });
         const update = () => {
           const enabled = foreground && online;

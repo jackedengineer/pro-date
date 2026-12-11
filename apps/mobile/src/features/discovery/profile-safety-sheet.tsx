@@ -1,15 +1,15 @@
 import type { DiscoveryProfile, ReportProfile } from '@pro-date/contracts';
-import { useRef, useState } from 'react';
-import { Keyboard, StyleSheet, View } from 'react-native';
-import { TextField } from '../../components/text-field';
+import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { SelectionControl } from '../onboarding/selection-control';
 
 import type { DiscoveryActions } from '../../api/discovery';
 import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
-import { colors, radii, spacing, typography } from '../../theme/tokens';
-import { ErrorNotice, QuietButton } from './discovery-shared';
+import { spacing } from '../../theme/tokens';
+import { CommentField, ErrorNotice, QuietButton } from './discovery-shared';
 import { DiscoverySheet } from './discovery-sheet';
+import { useSubmission } from './use-submission';
 
 const reasons: { value: ReportProfile['reason']; label: string }[] = [
   { value: 'HARASSMENT', label: 'Harassment or threatening behavior' },
@@ -31,29 +31,18 @@ export function ProfileSafetySheet({
 }) {
   const [reason, setReason] = useState<ReportProfile['reason'] | null>(null);
   const [details, setDetails] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submitting = useRef(false);
-  const save = async (report: boolean) => {
-    if (submitting.current || (report && reason === null)) return;
-    submitting.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      if (report && reason !== null)
-        await actions.report({ userId: profile.userId, reason, details: details.trim() });
-      else await actions.block(profile.userId);
-      onSaved(
-        report
-          ? 'Report saved. This member is now blocked.'
-          : 'Member blocked. You will no longer see each other.',
-      );
-    } catch (failure: unknown) {
-      setError(failure instanceof Error ? failure.message : 'Couldn’t save this. Try again.');
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
+  const { busy, error, run } = useSubmission('Couldn’t save this. Try again.');
+  const block = () =>
+    run(async () => {
+      await actions.block(profile.userId);
+      onSaved('Member blocked. You will no longer see each other.');
+    });
+  const report = () => {
+    if (reason === null) return;
+    void run(async () => {
+      await actions.report({ userId: profile.userId, reason, details: details.trim() });
+      onSaved('Report saved. This member is now blocked.');
+    });
   };
   return (
     <DiscoverySheet title="Your safety comes first" onClose={onClose} busy={busy}>
@@ -62,7 +51,7 @@ export function ProfileSafetySheet({
         Blocking removes your profiles, requests, and match from each other’s view. Reporting also
         blocks this member.
       </AppText>
-      <QuietButton label="Block this member" disabled={busy} onPress={() => void save(false)} />
+      <QuietButton label="Block this member" disabled={busy} onPress={() => void block()} />
       <AppText variant="button">What would you like to report?</AppText>
       <View style={styles.stack}>
         {reasons.map((item) => (
@@ -76,19 +65,13 @@ export function ProfileSafetySheet({
           />
         ))}
       </View>
-      <TextField
+      <CommentField
         accessibilityLabel="Report details (optional)"
         editable={!busy}
         value={details}
         onChangeText={setDetails}
-        multiline
         maxLength={1000}
         placeholder="Anything else we should know? (optional)"
-        placeholderTextColor={colors.muted}
-        style={styles.input}
-        returnKeyType="done"
-        submitBehavior="blurAndSubmit"
-        onSubmitEditing={() => Keyboard.dismiss()}
       />
       <ErrorNotice message={error} />
       <AppButton
@@ -96,24 +79,9 @@ export function ProfileSafetySheet({
         disabled={busy || reason === null}
         loading={busy}
         variant="danger"
-        onPress={() => void save(true)}
+        onPress={report}
       />
     </DiscoverySheet>
   );
 }
-const styles = StyleSheet.create({
-  stack: { gap: spacing.sm },
-  input: {
-    minHeight: 120,
-    padding: spacing.md,
-    color: colors.ink,
-    backgroundColor: colors.surface,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.fieldBorder,
-    fontFamily: typography.family.body,
-    fontSize: 16,
-    lineHeight: 25,
-    textAlignVertical: 'top',
-  },
-});
+const styles = StyleSheet.create({ stack: { gap: spacing.sm } });

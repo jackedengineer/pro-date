@@ -1,5 +1,5 @@
 import { DISCOVERY_RADIUS_OPTIONS_KM, discoveryQuerySchema } from '@pro-date/contracts';
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import Check from 'lucide-react-native/icons/check';
 import { TextField } from '../../components/text-field';
@@ -7,7 +7,7 @@ import { TextField } from '../../components/text-field';
 import type { DiscoveryFilters } from '../../api/discovery';
 import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
-import { colors, radii, spacing, typography } from '../../theme/tokens';
+import { colors, radii, spacing } from '../../theme/tokens';
 import { DiscoverySheet } from './discovery-sheet';
 import { ErrorNotice, QuietButton } from './discovery-shared';
 
@@ -41,8 +41,7 @@ export function DiscoveryFiltersSheet({
             onPress={() => setRadiusKm(value)}
             style={({ pressed }) => [
               styles.radius,
-              radiusKm === value && styles.selected,
-              pressed && styles.selected,
+              (pressed || radiusKm === value) && styles.selected,
             ]}
           >
             {radiusKm === value ? <Check size={16} color={colors.plum} /> : null}
@@ -52,28 +51,18 @@ export function DiscoveryFiltersSheet({
       </View>
       <AppText variant="button">Age range</AppText>
       <View style={styles.ageRow}>
-        <View style={styles.ageField}>
-          <AppText variant="caption">From</AppText>
-          <TextField
-            accessibilityLabel="Minimum age"
-            keyboardType="number-pad"
-            maxLength={2}
-            value={minAge}
-            onChangeText={setMinAge}
-            style={styles.input}
-          />
-        </View>
-        <View style={styles.ageField}>
-          <AppText variant="caption">To</AppText>
-          <TextField
-            accessibilityLabel="Maximum age"
-            keyboardType="number-pad"
-            maxLength={2}
-            value={maxAge}
-            onChangeText={setMaxAge}
-            style={styles.input}
-          />
-        </View>
+        <AgeField
+          caption="From"
+          accessibilityLabel="Minimum age"
+          value={minAge}
+          onChangeText={setMinAge}
+        />
+        <AgeField
+          caption="To"
+          accessibilityLabel="Maximum age"
+          value={maxAge}
+          onChangeText={setMaxAge}
+        />
       </View>
       <QuietButton label="Done with age range" onPress={() => Keyboard.dismiss()} />
       <ErrorNotice message={error} />
@@ -96,6 +85,14 @@ export function DiscoveryFiltersSheet({
     </DiscoverySheet>
   );
 }
+function AgeField({ caption, ...input }: ComponentProps<typeof TextField> & { caption: string }) {
+  return (
+    <View style={styles.ageField}>
+      <AppText variant="caption">{caption}</AppText>
+      <TextField keyboardType="number-pad" maxLength={2} style={styles.input} {...input} />
+    </View>
+  );
+}
 const styles = StyleSheet.create({
   radii: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   selected: { backgroundColor: colors.plumSoft, borderColor: colors.plum },
@@ -113,15 +110,5 @@ const styles = StyleSheet.create({
   },
   ageRow: { flexDirection: 'row', gap: spacing.md },
   ageField: { flex: 1, gap: spacing.sm },
-  input: {
-    minHeight: 56,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.fieldBorder,
-    backgroundColor: colors.surface,
-    color: colors.ink,
-    fontFamily: typography.family.body,
-    fontSize: 18,
-  },
+  input: { padding: spacing.md, borderRadius: radii.sm, fontSize: 18 },
 });

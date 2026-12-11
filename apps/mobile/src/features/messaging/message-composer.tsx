@@ -3,6 +3,7 @@ import type { MessageQuote } from '@pro-date/contracts';
 import X from 'lucide-react-native/icons/x';
 import { IconButton } from '../../components/icon-button';
 import { QuotedMessage } from './message-quote';
+import { useSubmission } from '../discovery/use-submission';
 import { StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { PressableScale } from '../../components/pressable-scale';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
@@ -23,34 +24,25 @@ export function MessageComposer({
   onCancelReply?: () => void;
 }) {
   const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const current = useRef('');
-  const guard = useRef(false);
+  const { busy, error, run } = useSubmission('Couldn’t save this message.');
   const input = useRef<TextInputInstance>(null);
   useEffect(() => {
     if (replyTo !== null) input.current?.focus();
   }, [replyTo]);
-  const send = async () => {
+  const send = () => {
     const text = current.current.trim();
-    if (text.length === 0 || disabled || guard.current) return;
-    guard.current = true;
-    setSaving(true);
-    setError(null);
-    try {
+    if (text.length === 0 || disabled) return;
+    void run(async () => {
       await onSend(text);
       // New text typed while SQLite saves belongs to the next message, never discard it.
       if (current.current.trim() === text) {
         current.current = '';
         setDraft('');
       }
-    } catch (failure: unknown) {
-      setError(failure instanceof Error ? failure.message : 'Couldn’t save this message.');
-    } finally {
-      guard.current = false;
-      setSaving(false);
-    }
+    });
   };
+  const blocked = disabled || busy || draft.trim().length === 0;
   return (
     <View style={[styles.container, { paddingBottom: Math.max(10, bottomInset) }]}>
       {replyTo === null ? null : (
@@ -86,13 +78,10 @@ export function MessageComposer({
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Send message"
-          accessibilityState={{ disabled: disabled || saving || draft.trim().length === 0 }}
-          disabled={disabled || saving || draft.trim().length === 0}
-          onPress={() => void send()}
-          style={[
-            styles.send,
-            (disabled || saving || draft.trim().length === 0) && styles.disabled,
-          ]}
+          accessibilityState={{ disabled: blocked }}
+          disabled={blocked}
+          onPress={send}
+          style={[styles.send, blocked && styles.disabled]}
           pressedStyle={styles.pressed}
         >
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

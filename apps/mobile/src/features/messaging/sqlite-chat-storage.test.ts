@@ -1,28 +1,23 @@
 /// <reference types="node" />
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import type { Message } from '@pro-date/contracts';
 import * as SQLite from 'expo-sqlite';
+import {
+  clientId,
+  conversation as summary,
+  message as sent,
+  owner,
+} from './messaging-test-support';
 import { cachedChatOwner, forgetChatAccounts, openChatStorage } from './sqlite-chat-storage';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
-const owner = '10000000-0000-4000-8000-000000000001';
-const id = '10000000-0000-4000-8000-000000000002';
-const clientId = '10000000-0000-4000-8000-000000000003';
+const { id } = summary;
+const message = sent();
 const pending = {
   conversationId: id,
   clientId,
-  body: 'An offline hello.',
-  createdAt: '2026-10-08T00:00:00.000Z',
+  body: message.body,
+  createdAt: message.createdAt,
   failure: null,
-};
-const message: Message = {
-  conversationId: id,
-  clientId,
-  body: pending.body,
-  createdAt: pending.createdAt,
-  id: owner,
-  senderId: owner,
-  sequence: 1,
 };
 describe('chat storage SQL against a real SQLite engine', () => {
   let database: DatabaseSync;
@@ -57,6 +52,8 @@ describe('chat storage SQL against a real SQLite engine', () => {
       .mockResolvedValue(bridge as unknown as SQLite.SQLiteDatabase);
   });
   afterEach(() => database.close());
+  const count = (table: string) =>
+    database.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count;
   it('upgrades old outgoing rows without losing intents and persists reply context across restart', async () => {
     database.exec(
       'CREATE TABLE chat_outgoing (owner TEXT NOT NULL, conversation_id TEXT NOT NULL, client_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, failure TEXT, PRIMARY KEY(owner, client_id))',
@@ -83,13 +80,6 @@ describe('chat storage SQL against a real SQLite engine', () => {
   });
   it('hydrates only the signed-in account mapping and recent cached inbox', async () => {
     const storage = await openChatStorage(owner, 'clerk-test-owner');
-    const summary = {
-      id,
-      member: { userId: clientId, displayName: 'Avery', photoUrl: null },
-      createdAt: pending.createdAt,
-      activityAt: pending.createdAt,
-      lastMessage: null,
-    };
     await storage.saveConversations([summary]);
     expect(await storage.cachedConversations()).toEqual([summary]);
     await storage.close(false);
@@ -100,13 +90,6 @@ describe('chat storage SQL against a real SQLite engine', () => {
   });
   it('treats cache rows from an older app version as misses without touching unsent intent', async () => {
     const storage = await openChatStorage(owner, 'clerk-test-owner');
-    const summary = {
-      id,
-      member: { userId: clientId, displayName: 'Avery', photoUrl: null },
-      createdAt: pending.createdAt,
-      activityAt: pending.createdAt,
-      lastMessage: null,
-    };
     await storage.saveConversations([summary]);
     await storage.saveMessages(id, [message]);
     await storage.saveCapabilities(id, { replies: true, reactions: false });
@@ -144,10 +127,10 @@ describe('chat storage SQL against a real SQLite engine', () => {
     await expect(first.enqueue(pending)).rejects.toThrow('closed');
     const other = await openChatStorage(clientId);
     expect((await other.read(id)).messages).toEqual([]);
-    expect(database.prepare('SELECT count(*) AS count FROM chat_messages').get()?.count).toBe(0);
+    expect(count('chat_messages')).toBe(0);
     await other.enqueue(pending);
     await other.close(true);
-    expect(database.prepare('SELECT count(*) AS count FROM chat_outgoing').get()?.count).toBe(0);
+    expect(count('chat_outgoing')).toBe(0);
   });
   it('bounds the persisted cache without truncating pending sends', async () => {
     const storage = await openChatStorage(owner);

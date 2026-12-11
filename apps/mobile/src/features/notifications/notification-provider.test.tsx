@@ -26,6 +26,11 @@ const owner = '10000000-0000-4000-8000-000000000001';
 function Status() {
   return <Text>{useNotificationDevice().status}</Text>;
 }
+const subject = () => (
+  <NotificationProvider>
+    <Status />
+  </NotificationProvider>
+);
 function setup() {
   const revoke = jest.fn().mockResolvedValue(null);
   const register = jest.fn().mockResolvedValue({ isRegistered: true });
@@ -56,31 +61,17 @@ afterEach(async () => {
 describe('notification provider wiring', () => {
   it('survives React Strict Mode effect replay', async () => {
     setup();
-    const view = await render(
-      <StrictMode>
-        <NotificationProvider>
-          <Status />
-        </NotificationProvider>
-      </StrictMode>,
-    );
+    const view = await render(<StrictMode>{subject()}</StrictMode>);
     expect(await view.findByText('READY')).toBeTruthy();
   });
   it('cleans foreground/token listeners and clears readiness on an account transition', async () => {
     const test = setup();
     const removeApp = jest.fn();
     jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: removeApp });
-    const view = await render(
-      <NotificationProvider>
-        <Status />
-      </NotificationProvider>,
-    );
+    const view = await render(subject());
     expect(await view.findByText('READY')).toBeTruthy();
     jest.mocked(useMessaging).mockReturnValue({ runtime: null, error: null, retry: jest.fn() });
-    await view.rerender(
-      <NotificationProvider>
-        <Status />
-      </NotificationProvider>,
-    );
+    await view.rerender(subject());
     expect(view.getByText('SETUP_PENDING')).toBeTruthy();
     expect(test.removeToken).toHaveBeenCalledTimes(1);
     expect(removeApp).toHaveBeenCalledTimes(1);
@@ -88,22 +79,13 @@ describe('notification provider wiring', () => {
   });
   it('removes a late-created native listener after unmount', async () => {
     setup();
-    let resolve: (remove: () => void) => void = () => {};
-    jest.mocked(notificationDevice.listenTokens).mockImplementation(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        }),
-    );
-    const view = await render(
-      <NotificationProvider>
-        <Status />
-      </NotificationProvider>,
-    );
+    const listening = Promise.withResolvers<() => void>();
+    jest.mocked(notificationDevice.listenTokens).mockReturnValue(listening.promise);
+    const view = await render(subject());
     await waitFor(() => expect(notificationDevice.listenTokens).toHaveBeenCalled());
     await view.unmount();
     const remove = jest.fn();
-    resolve(remove);
+    listening.resolve(remove);
     await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
   });
 });

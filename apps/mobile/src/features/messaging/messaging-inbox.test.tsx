@@ -1,12 +1,18 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
 import type { Conversation } from '@pro-date/contracts';
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+  type SetDataOptions,
+} from '@tanstack/react-query';
 import type { FlashListProps } from '@shopify/flash-list';
 import { Text } from 'react-native';
 import { MergedInbox } from './messaging-inbox';
 import { useMessaging, type MessagingRuntime } from './messaging-provider';
 import type { MergedInboxRow } from './merged-inbox-model';
 import type { MessagingApi } from '../../api/messaging';
+import { conversation as untouched, message, owner } from './messaging-test-support';
 
 jest.mock('./messaging-provider', () => ({ useMessaging: jest.fn() }));
 jest.mock('expo-router', () => ({
@@ -32,24 +38,14 @@ jest.mock('@shopify/flash-list', () => {
   };
 });
 
-const owner = '10000000-0000-4000-8000-000000000001';
-const untouched: Conversation = {
-  id: '10000000-0000-4000-8000-000000000002',
-  member: { userId: '10000000-0000-4000-8000-000000000003', displayName: 'Avery', photoUrl: null },
-  createdAt: '2026-10-08T00:00:00.000Z',
-  activityAt: '2026-10-08T00:00:00.000Z',
-  lastMessage: null,
-};
+const sentId = '10000000-0000-4000-8000-000000000004';
 const sent: Conversation = {
   ...untouched,
-  id: '10000000-0000-4000-8000-000000000004',
+  id: sentId,
   member: { ...untouched.member, displayName: 'Jamie', photoUrl: 'https://example.com/photo.jpg' },
   lastMessage: {
-    id: owner,
-    clientId: owner,
-    conversationId: '10000000-0000-4000-8000-000000000004',
-    senderId: owner,
-    sequence: 1,
+    ...message(),
+    conversationId: sentId,
     body: 'What are you making this weekend?',
     createdAt: '2026-10-08T01:00:00.000Z',
   },
@@ -78,7 +74,13 @@ function setup(data: Conversation[] = [untouched, sent]) {
       <MergedInbox onOpenConversation={open} />
     </QueryClientProvider>
   );
-  return { queries, conversations, saveConversations, open, subject };
+  const cache = (row: Conversation, options?: SetDataOptions) =>
+    queries.setQueryData(
+      ['conversations', owner],
+      { pages: [{ data: [row], nextCursor: null }], pageParams: [undefined] },
+      options,
+    );
+  return { queries, cache, conversations, saveConversations, open, subject };
 }
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -101,17 +103,10 @@ describe('Merged inbox UI', () => {
     expect(view.getByTestId(`merged-avatar-${sent.id}`)).toHaveProp('contentFit', 'cover');
   });
   it('moves a conversation after the canonical cached summary gets a confirmed reply', async () => {
-    const { subject, queries } = setup([untouched]);
+    const { subject, cache } = setup([untouched]);
     const view = await render(subject);
     await view.findByText('Start the conversation');
-    await act(() =>
-      queries.setQueryData(['conversations', owner], {
-        pages: [
-          { data: [{ ...sent, id: untouched.id, member: untouched.member }], nextCursor: null },
-        ],
-        pageParams: [undefined],
-      }),
-    );
+    await act(() => cache({ ...sent, id: untouched.id, member: untouched.member }));
     expect(await view.findByText('Their turn')).toBeTruthy();
     expect(view.queryByText('Your turn')).toBeNull();
   });
@@ -132,15 +127,8 @@ describe('Merged inbox UI', () => {
     expect(conversations.mock.calls[1]?.[0]).toBe('next-page');
   });
   it('keeps cached conversations visible offline without replacing them with an empty state', async () => {
-    const { subject, queries, conversations } = setup();
-    queries.setQueryData(
-      ['conversations', owner],
-      {
-        pages: [{ data: [untouched], nextCursor: null }],
-        pageParams: [undefined],
-      },
-      { updatedAt: 0 },
-    );
+    const { subject, cache, conversations } = setup();
+    cache(untouched, { updatedAt: 0 });
     onlineManager.setOnline(false);
     const view = await render(subject);
     expect(await view.findByText('Avery')).toBeTruthy();
@@ -172,15 +160,8 @@ describe('Merged inbox UI', () => {
     expect(await view.findByText('Avery')).toBeTruthy();
   });
   it('keeps cached rows visible on a refresh error', async () => {
-    const { subject, queries, conversations } = setup();
-    queries.setQueryData(
-      ['conversations', owner],
-      {
-        pages: [{ data: [untouched], nextCursor: null }],
-        pageParams: [undefined],
-      },
-      { updatedAt: 0 },
-    );
+    const { subject, cache, conversations } = setup();
+    cache(untouched, { updatedAt: 0 });
     conversations.mockRejectedValue(new Error('Refresh failed.'));
     const view = await render(subject);
     expect(await view.findByText('Refresh failed.')).toBeTruthy();

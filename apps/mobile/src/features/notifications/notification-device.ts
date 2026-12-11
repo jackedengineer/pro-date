@@ -1,11 +1,9 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import type { DevicePushToken } from 'expo-notifications';
 import { Platform } from 'react-native';
-import {
-  notificationDeviceRegisterSchema,
-  type NotificationDeviceRegister,
-} from '@pro-date/contracts';
+import { notificationDeviceRegisterSchema } from '@pro-date/contracts';
 import { z } from 'zod';
+import { withDeadline } from './with-deadline';
 
 export type NativeNotifications = Pick<
   typeof import('expo-notifications'),
@@ -19,15 +17,14 @@ export type NativeNotifications = Pick<
   | 'IosAuthorizationStatus'
   | 'PermissionStatus'
 >;
-type Registration = Pick<NotificationDeviceRegister, 'token' | 'platform' | 'projectId'>;
-export type DeviceResult =
-  | { status: 'READY'; registration: Registration }
-  | { status: 'SETUP_PENDING' | 'PERMISSION_REQUIRED' | 'DENIED' | 'UNAVAILABLE' };
 const registrationSchema = notificationDeviceRegisterSchema.pick({
   token: true,
   platform: true,
   projectId: true,
 });
+type DeviceResult =
+  | { status: 'READY'; registration: z.infer<typeof registrationSchema> }
+  | { status: 'SETUP_PENDING' | 'PERMISSION_REQUIRED' | 'DENIED' | 'UNAVAILABLE' };
 
 export function createNotificationDevice(options: {
   platform: string;
@@ -93,35 +90,23 @@ export function createNotificationDevice(options: {
             ...(nativeToken === undefined ? {} : { devicePushToken: nativeToken }),
           });
           tokenWork = work;
-          void work.then(
-            () => {
-              if (tokenWork === work) tokenWork = null;
-            },
-            () => {
-              if (tokenWork === work) tokenWork = null;
-            },
-          );
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          const token = await Promise.race([
-            tokenWork,
-            new Promise<never>((_, reject) => {
-              timer = setTimeout(() => reject(new Error('Token deadline')), 15_000);
-            }),
-          ]);
-          assertCurrent(current);
-          return {
-            status: 'READY',
-            registration: registrationSchema.parse({
-              token: token.data,
-              platform: options.platform,
-              projectId: project.data,
-            }),
+          const release = () => {
+            if (tokenWork === work) tokenWork = null;
           };
-        } finally {
-          clearTimeout(timer);
+          void work.then(release, release);
         }
+        const token = await withDeadline(tokenWork, 15_000, () => {
+          throw new Error('Token deadline');
+        });
+        assertCurrent(current);
+        return {
+          status: 'READY',
+          registration: registrationSchema.parse({
+            token: token.data,
+            platform: options.platform,
+            projectId: project.data,
+          }),
+        };
       } catch {
         assertCurrent(current);
         // Native errors may contain provider responses/tokens. Never forward them to UI or logs.

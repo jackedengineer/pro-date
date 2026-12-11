@@ -1,3 +1,5 @@
+import { errorText } from '../../api/error-text';
+
 export type AccountDeletionOutcome =
   | { status: 'CANCELLED' }
   | { status: 'DELETED'; signInRemoved: boolean }
@@ -27,8 +29,7 @@ export async function runAccountDeletion(
   } catch (failure: unknown) {
     return {
       status: 'FAILED',
-      message:
-        failure instanceof Error ? failure.message : 'Couldn’t delete your account. Try again.',
+      message: errorText(failure, 'Couldn’t delete your account. Try again.'),
     };
   }
 

@@ -33,12 +33,7 @@ export function NotificationDeviceStatus({ canEnable }: { canEnable: boolean }) 
         />
       ) : canEnable &&
         (device.status === 'PERMISSION_REQUIRED' || device.status === 'UNAVAILABLE') ? (
-        <QuietButton
-          label="Enable alerts on this device"
-          onPress={() => {
-            void device.enable();
-          }}
-        />
+        <QuietButton label="Enable alerts on this device" onPress={() => void device.enable()} />
       ) : null}
       <ErrorNotice message={error} />
     </View>

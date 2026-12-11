@@ -1,18 +1,12 @@
 import { createNotificationDevice, type NativeNotifications } from './notification-device';
 
 const projectId = '10000000-0000-4000-8000-000000000001';
+const granted = { granted: true, status: 'granted', canAskAgain: true };
+const undetermined = { granted: false, status: 'undetermined', canAskAgain: true };
 function setup(platform = 'ios', isExpoGo = false, project: unknown = projectId) {
   const sdk = {
-    getPermissionsAsync: jest.fn().mockResolvedValue({
-      granted: false,
-      status: 'undetermined',
-      canAskAgain: true,
-    }),
-    requestPermissionsAsync: jest.fn().mockResolvedValue({
-      granted: true,
-      status: 'granted',
-      canAskAgain: true,
-    }),
+    getPermissionsAsync: jest.fn().mockResolvedValue(undetermined),
+    requestPermissionsAsync: jest.fn().mockResolvedValue(granted),
     setNotificationChannelAsync: jest.fn().mockResolvedValue(null),
     getExpoPushTokenAsync: jest.fn().mockResolvedValue({ data: 'ExpoPushToken[test-token]' }),
     addPushTokenListener: jest.fn().mockReturnValue({ remove: jest.fn() }),
@@ -67,11 +61,7 @@ describe('contextual native notification registration', () => {
   });
   it('does not prompt again after denial, even when the OS says it can ask again', async () => {
     const { device, sdk } = setup();
-    sdk.getPermissionsAsync.mockResolvedValue({
-      granted: false,
-      status: 'denied',
-      canAskAgain: true,
-    });
+    sdk.getPermissionsAsync.mockResolvedValue({ ...undetermined, status: 'denied' });
     expect(await device.prepare(true)).toEqual({ status: 'DENIED' });
     expect(sdk.requestPermissionsAsync).not.toHaveBeenCalled();
   });
@@ -91,7 +81,7 @@ describe('contextual native notification registration', () => {
     let current = true;
     sdk.getPermissionsAsync.mockImplementation(() => {
       current = false;
-      return Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true });
+      return Promise.resolve(undetermined);
     });
     await expect(device.prepare(true, () => current)).rejects.toThrow('session changed');
     expect(sdk.requestPermissionsAsync).not.toHaveBeenCalled();
@@ -106,11 +96,7 @@ describe('contextual native notification registration', () => {
     jest.useFakeTimers();
     try {
       const { device, sdk } = setup();
-      sdk.getPermissionsAsync.mockResolvedValue({
-        granted: true,
-        status: 'granted',
-        canAskAgain: true,
-      });
+      sdk.getPermissionsAsync.mockResolvedValue(granted);
       sdk.getExpoPushTokenAsync.mockReturnValue(new Promise(() => {}));
       const pending = device.prepare(false);
       await jest.advanceTimersByTimeAsync(15_000);

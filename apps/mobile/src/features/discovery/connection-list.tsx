@@ -1,6 +1,6 @@
 import type { DiscoveryProfile, IncomingPullRequest } from '@pro-date/contracts';
 import { Image } from 'expo-image';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import Shield from 'lucide-react-native/icons/shield';
 import { IconButton } from '../../components/icon-button';
@@ -15,6 +15,7 @@ import { EmptyState, ErrorNotice, QuietButton, sharedStyles } from './discovery-
 import { DiscoverySheet } from './discovery-sheet';
 import { ProfileSafetySheet } from './profile-safety-sheet';
 import { usePagedCollection } from './use-paged-collection';
+import { useSubmission } from './use-submission';
 
 const identifyConnection = (item: IncomingPullRequest) => item.id;
 
@@ -29,16 +30,12 @@ export function ConnectionList({
   const list = usePagedCollection<IncomingPullRequest>(load, identifyConnection);
   const [selected, setSelected] = useState<DiscoveryProfile | null>(null);
   const [safety, setSafety] = useState<DiscoveryProfile | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [answeredId, setAnsweredId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const reviewing = useRef(false);
-  const respond = async (id: string, decision: 'MERGED' | 'DECLINED') => {
-    if (reviewing.current) return;
-    reviewing.current = true;
-    setBusyId(id);
-    setError(null);
-    try {
+  const { busy, error, run } = useSubmission('Couldn’t save your response. Try again.');
+  const respond = (id: string, decision: 'MERGED' | 'DECLINED') =>
+    run(async () => {
+      setAnsweredId(id);
       const receipt = await actions.respond(id, decision);
       list.remove(id);
       setNotice(
@@ -47,15 +44,7 @@ export function ConnectionList({
       if (decision === 'MERGED') triggerFeedback('success');
       if (decision === 'MERGED' && receipt.matchId !== null) onMerged?.(receipt.matchId);
       else if (list.items.length === 1 && list.hasMore) await list.loadMore();
-    } catch (failure: unknown) {
-      setError(
-        failure instanceof Error ? failure.message : 'Couldn’t save your response. Try again.',
-      );
-    } finally {
-      reviewing.current = false;
-      setBusyId(null);
-    }
-  };
+    });
   return (
     <>
       <ScrollView contentContainerStyle={sharedStyles.content} showsVerticalScrollIndicator={false}>
@@ -81,6 +70,7 @@ export function ConnectionList({
         ) : null}
         {list.items.map((item) => {
           const profile = item.sender;
+          const saving = busy && answeredId === item.id;
           return (
             <View key={item.id} style={sharedStyles.card}>
               <View style={sharedStyles.row}>
@@ -110,22 +100,22 @@ export function ConnectionList({
                 <QuietButton
                   label={`View ${profile.displayName}'s profile`}
                   onPress={() => setSelected(profile)}
-                  disabled={busyId !== null}
+                  disabled={busy}
                 />
                 <IconButton
                   label={`Report or block ${profile.displayName}`}
                   icon={Shield}
                   onPress={() => setSafety(profile)}
-                  disabled={busyId !== null}
+                  disabled={busy}
                 />
               </View>
               <View style={styles.actions}>
                 <View style={styles.action}>
                   <AppButton
-                    label={busyId === item.id ? 'Saving…' : 'Merge'}
+                    label={saving ? 'Saving…' : 'Merge'}
                     accessibilityLabel={`Merge request from ${profile.displayName}`}
-                    disabled={busyId !== null}
-                    loading={busyId === item.id}
+                    disabled={busy}
+                    loading={saving}
                     onPress={() => void respond(item.id, 'MERGED')}
                   />
                 </View>
@@ -134,7 +124,7 @@ export function ConnectionList({
                     variant="secondary"
                     label="Decline"
                     accessibilityLabel={`Decline request from ${profile.displayName}`}
-                    disabled={busyId !== null}
+                    disabled={busy}
                     onPress={() => void respond(item.id, 'DECLINED')}
                   />
                 </View>
@@ -144,7 +134,7 @@ export function ConnectionList({
         })}
         <QuietButton
           label={list.hasMore ? 'Load more requests' : 'Refresh requests'}
-          disabled={list.loading || busyId !== null}
+          disabled={list.loading || busy}
           onPress={() => void (list.hasMore ? list.loadMore() : list.refresh())}
         />
       </ScrollView>

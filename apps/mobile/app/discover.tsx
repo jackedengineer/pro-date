@@ -3,6 +3,7 @@ import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-rou
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
+import { errorText } from '../src/api/error-text';
 import { bootstrapCurrentUser } from '../src/api/current-user';
 import { createDiscoveryApi } from '../src/api/discovery';
 import { loadProfileReview } from '../src/api/profile-publication';
@@ -51,9 +52,7 @@ function ConfiguredDiscoveryRoute({ apiUrl }: { apiUrl: string }) {
       })
       .catch((failure: unknown) => {
         if (active) {
-          setError(
-            failure instanceof Error ? failure.message : 'Couldn’t open discovery. Try again.',
-          );
+          setError(errorText(failure, 'Couldn’t open discovery. Try again.'));
           setStatus('error');
         }
       });

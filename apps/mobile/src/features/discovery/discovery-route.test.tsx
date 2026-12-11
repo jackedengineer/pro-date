@@ -31,13 +31,7 @@ jest.mock('../messaging/messaging-inbox', () => {
   const Native = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     MergedInbox: ({ onOpenConversation }: { onOpenConversation: (id: string) => void }) => (
-      <Native.Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Cached Merged inbox"
-        onPress={() => onOpenConversation('match-id')}
-      >
-        <Native.Text>Cached Merged inbox</Native.Text>
-      </Native.Pressable>
+      <Native.Button title="Cached Merged inbox" onPress={() => onOpenConversation('match-id')} />
     ),
   };
 });
@@ -54,20 +48,8 @@ jest.mock('./discovery-screen', () => {
       <Native.View>
         <Native.Text>{`Active tab: ${selectedTab}`}</Native.Text>
         {mergedInbox}
-        <Native.Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Confirmed merge"
-          onPress={() => onMerged?.('match-id')}
-        >
-          <Native.Text>Merge</Native.Text>
-        </Native.Pressable>
-        <Native.Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Requests tab"
-          onPress={() => onTabChange?.('requests')}
-        >
-          <Native.Text>Requests</Native.Text>
-        </Native.Pressable>
+        <Native.Button title="Confirmed merge" onPress={() => onMerged?.('match-id')} />
+        <Native.Button title="Requests tab" onPress={() => onTabChange?.('requests')} />
       </Native.View>
     ),
   };
@@ -77,16 +59,16 @@ const auth = { isLoaded: true, isSignedIn: true, getToken: jest.fn() } as unknow
 >;
 const hint = jest.fn();
 const runtime = { ownerId: 'known-owner', hint } as unknown as MessagingRuntime;
+const bootstrapsAs = (onboardingStatus: string) =>
+  jest
+    .mocked(bootstrapCurrentUser)
+    .mockResolvedValue({ onboardingStatus } as Awaited<ReturnType<typeof bootstrapCurrentUser>>);
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(useAuth).mockReturnValue(auth);
   jest.mocked(useLocalSearchParams).mockReturnValue({ tab: 'merged' });
   jest.mocked(useMessaging).mockReturnValue({ runtime, error: null, retry: jest.fn() });
-  jest
-    .mocked(bootstrapCurrentUser)
-    .mockResolvedValue({ onboardingStatus: 'COMPLETE' } as Awaited<
-      ReturnType<typeof bootstrapCurrentUser>
-    >);
+  bootstrapsAs('COMPLETE');
 });
 describe('unified Merged navigation', () => {
   it('opens cached Merged offline when the current session already has a messaging runtime', async () => {
@@ -97,11 +79,7 @@ describe('unified Merged navigation', () => {
     expect(view.getByText('Active tab: merged')).toBeTruthy();
   });
   it('does not bypass onboarding with cached state after an authoritative incomplete profile response', async () => {
-    jest
-      .mocked(bootstrapCurrentUser)
-      .mockResolvedValue({ onboardingStatus: 'IN_PROGRESS' } as Awaited<
-        ReturnType<typeof bootstrapCurrentUser>
-      >);
+    bootstrapsAs('IN_PROGRESS');
     const view = await render(<DiscoverRoute />);
     expect(await view.findByText('Redirect: "/onboarding"')).toBeTruthy();
   });

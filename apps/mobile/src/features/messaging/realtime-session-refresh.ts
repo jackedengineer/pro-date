@@ -22,14 +22,13 @@ interface Options {
   getFreshToken: () => Promise<string | null>;
   /** Sends the token over the socket and resolves with the server's acknowledgement. */
   send: (token: string) => Promise<unknown>;
-  now?: () => number;
-  /** How long before expiry to refresh. */
-  leadMs?: number;
-  /** Used when the current expiry is unknown. */
-  fallbackMs?: number;
-  /** Floor between attempts, so a failing refresh can never spin. */
-  minDelayMs?: number;
 }
+/** How long before expiry to refresh. */
+const leadMs = 20_000;
+/** Used when the current expiry is unknown. */
+const fallbackMs = 30_000;
+/** Floor between attempts, so a failing refresh can never spin. */
+const minDelayMs = 5000;
 
 /**
  * Keeps one connected socket's session alive. The API closes a socket when its token expires;
@@ -40,17 +39,8 @@ export class RealtimeSessionRefresher {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
   private expiresAt: number | null = null;
-  private readonly now: () => number;
-  private readonly leadMs: number;
-  private readonly fallbackMs: number;
-  private readonly minDelayMs: number;
 
-  constructor(private readonly options: Options) {
-    this.now = options.now ?? Date.now;
-    this.leadMs = options.leadMs ?? 20_000;
-    this.fallbackMs = options.fallbackMs ?? 30_000;
-    this.minDelayMs = options.minDelayMs ?? 5000;
-  }
+  constructor(private readonly options: Options) {}
 
   /** Call on every connect with the expiry of the token the handshake used. */
   start(expiresAt: number | null) {
@@ -68,8 +58,8 @@ export class RealtimeSessionRefresher {
   private schedule() {
     const delay =
       this.expiresAt === null
-        ? this.fallbackMs
-        : Math.max(this.minDelayMs, this.expiresAt - this.leadMs - this.now());
+        ? fallbackMs
+        : Math.max(minDelayMs, this.expiresAt - leadMs - Date.now());
     const generation = this.generation;
     this.timer = setTimeout(() => void this.refresh(generation), delay);
   }
@@ -94,6 +84,6 @@ export class RealtimeSessionRefresher {
       if (generation !== this.generation) return;
     }
     // A transient failure: try again while the current token still has time left.
-    if (this.expiresAt === null || this.expiresAt - this.now() > this.minDelayMs) this.schedule();
+    if (this.expiresAt === null || this.expiresAt - Date.now() > minDelayMs) this.schedule();
   }
 }

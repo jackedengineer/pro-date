@@ -127,18 +127,17 @@ export function createInstallationRegistration(ports: Ports) {
     isRegistered: state.isRegistered,
   });
   return {
-    hasConsent(ownerId: string): Promise<boolean> {
-      return serialized(async () => {
+    hasConsent: (ownerId: string): Promise<boolean> =>
+      serialized(async () => {
         assertOwner(ownerId);
         const state = await load();
         assertOwner(ownerId);
         if (state?.pending !== null && state?.pending !== undefined)
           return state.pending.ownerId === ownerId && state.pending.action === 'REGISTER';
         return state?.ownerId === ownerId && state.isRegistered;
-      });
-    },
-    register(ownerId: string, desired: Registration): Promise<NotificationDeviceReceipt> {
-      return serialized(async () => {
+      }),
+    register: (ownerId: string, desired: Registration): Promise<NotificationDeviceReceipt> =>
+      serialized(async () => {
         z.uuid().parse(ownerId);
         const registration = registrationSchema.parse(desired);
         assertOwner(ownerId);
@@ -183,10 +182,9 @@ export function createInstallationRegistration(ports: Ports) {
         };
         await save(state);
         return receipt(await settle(state, ownerId));
-      });
-    },
-    revoke(ownerId: string): Promise<NotificationDeviceReceipt | null> {
-      return serialized(async () => {
+      }),
+    revoke: (ownerId: string): Promise<NotificationDeviceReceipt | null> =>
+      serialized(async () => {
         z.uuid().parse(ownerId);
         assertOwner(ownerId);
         let state = await load();
@@ -208,8 +206,7 @@ export function createInstallationRegistration(ports: Ports) {
         };
         await save(state);
         return receipt(await settle(state, ownerId));
-      });
-    },
+      }),
   };
 }
 

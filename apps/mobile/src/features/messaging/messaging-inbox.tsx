@@ -85,7 +85,7 @@ export function MergedInbox({ onOpenConversation }: { onOpenConversation: (id: s
             <View style={styles.introHeading}>
               <AppText style={styles.introCopy}>Good conversations start here.</AppText>
               <View style={styles.notifications}>
-                <NotificationSettingsButton runtime={runtime} compact />
+                <NotificationSettingsButton runtime={runtime} />
               </View>
             </View>
             {offline ? (

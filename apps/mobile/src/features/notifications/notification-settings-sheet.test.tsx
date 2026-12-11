@@ -3,19 +3,22 @@ import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import type { NotificationsApi } from '../../api/notifications';
 import { NotificationSettingsSheet } from './notification-settings-sheet';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import type { NotificationStatus } from './notification-lifecycle';
 import { useNotificationDevice } from './notification-provider';
 import { Linking } from 'react-native';
 
 jest.mock('./notification-provider', () => ({ useNotificationDevice: jest.fn() }));
 const enableDevice = jest.fn();
-beforeEach(() => {
-  enableDevice.mockReset().mockResolvedValue('SETUP_PENDING');
+const deviceIs = (status: NotificationStatus) =>
   jest.mocked(useNotificationDevice).mockReturnValue({
-    status: 'SETUP_PENDING',
+    status,
     enable: enableDevice,
     beforeSignOut: jest.fn(),
     canRevoke: true,
   });
+beforeEach(() => {
+  enableDevice.mockReset().mockResolvedValue('SETUP_PENDING');
+  deviceIs('SETUP_PENDING');
 });
 
 const owner = '10000000-0000-4000-8000-000000000001';
@@ -69,30 +72,28 @@ afterEach(async () => {
     onlineManager.setOnline(true);
   });
 });
+/** Opens the sheet and waits until its first switch accepts a press. */
+async function open(subject: React.ReactElement, name = 'Notify me for this chat') {
+  const view = await render(subject);
+  const toggle = await view.findByRole('switch', { name });
+  await waitFor(() => expect(toggle).not.toBeDisabled());
+  return { view, toggle };
+}
 describe('notification preference controls', () => {
   it('does not save a late opt-in after the sheet closes during device setup', async () => {
     const { subject, api } = setup();
-    let resolve: () => void = () => {};
-    enableDevice.mockImplementation(
-      () =>
-        new Promise<void>((done) => {
-          resolve = done;
-        }),
-    );
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Notify me for this chat' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const enabled = Promise.withResolvers<void>();
+    enableDevice.mockReturnValue(enabled.promise);
+    const { view, toggle } = await open(subject);
     await fireEvent.press(toggle);
     await waitFor(() => expect(enableDevice).toHaveBeenCalled());
     await view.unmount();
-    await act(() => resolve());
+    await act(() => enabled.resolve());
     expect(api.saveConversation).not.toHaveBeenCalled();
   });
   it('requests device setup only on chat opt-in, not pause or mute', async () => {
     const { subject, api } = setup();
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Notify me for this chat' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const { view, toggle } = await open(subject);
     await fireEvent.press(toggle);
     await waitFor(() => expect(api.saveConversation).toHaveBeenCalled());
     expect(enableDevice).toHaveBeenCalledTimes(1);
@@ -105,12 +106,7 @@ describe('notification preference controls', () => {
   });
   it('offers system settings after denial and never claims this device is ready', async () => {
     const { subject } = setup();
-    jest.mocked(useNotificationDevice).mockReturnValue({
-      status: 'DENIED',
-      enable: enableDevice,
-      beforeSignOut: jest.fn(),
-      canRevoke: true,
-    });
+    deviceIs('DENIED');
     const open = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
     try {
       const view = await render(subject);
@@ -133,31 +129,22 @@ describe('notification preference controls', () => {
   });
   it('cancels an in-flight setting request on close and ignores late success', async () => {
     const { subject, api, queries } = setup();
-    let resolve: (value: typeof preference) => void = () => {};
-    jest.mocked(api.saveConversation).mockImplementation(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        }),
-    );
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Notify me for this chat' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const saved = Promise.withResolvers<typeof preference>();
+    jest.mocked(api.saveConversation).mockReturnValue(saved.promise);
+    const { view, toggle } = await open(subject);
     await fireEvent.press(toggle);
     await waitFor(() => expect(api.saveConversation).toHaveBeenCalledTimes(1));
     const signal = jest.mocked(api.saveConversation).mock.calls[0]?.[2];
     await view.unmount();
     expect(signal?.aborted).toBe(true);
-    await act(() => resolve({ ...preference, isEnabled: true, revision: 1 }));
+    await act(() => saved.resolve({ ...preference, isEnabled: true, revision: 1 }));
     expect(queries.getQueryData(['conversation-notification', owner, id])).toMatchObject({
       isEnabled: false,
     });
   });
   it('starts silent and explicitly distinguishes a saved preference from push readiness', async () => {
     const { subject, api } = setup();
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Notify me for this chat' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const { view, toggle } = await open(subject);
     expect(toggle).toHaveProp('accessibilityState', expect.objectContaining({ checked: false }));
     await fireEvent.press(toggle);
     await waitFor(() =>
@@ -179,9 +166,7 @@ describe('notification preference controls', () => {
     jest
       .mocked(api.saveConversation)
       .mockRejectedValue(new Error('Couldn’t confirm this setting.'));
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Notify me for this chat' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const { view, toggle } = await open(subject);
     await fireEvent.press(toggle);
     expect(await view.findByText('Couldn’t confirm this setting.')).toBeTruthy();
     await waitFor(() => expect(toggle).not.toBeDisabled());
@@ -189,9 +174,7 @@ describe('notification preference controls', () => {
   });
   it('pauses the account without mutating individual chats', async () => {
     const { subject, api } = setup(false);
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Pause all chat notifications' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const { toggle } = await open(subject, 'Pause all chat notifications');
     await fireEvent.press(toggle);
     await waitFor(() =>
       expect(api.saveSettings).toHaveBeenCalledWith(true, expect.any(AbortSignal)),
@@ -201,9 +184,7 @@ describe('notification preference controls', () => {
   });
   it('blocks offline writes rather than silently queuing a preference change', async () => {
     const { subject, api } = setup();
-    const view = await render(subject);
-    const toggle = await view.findByRole('switch', { name: 'Notify me for this chat' });
-    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const { view, toggle } = await open(subject);
     await act(() => onlineManager.setOnline(false));
     await fireEvent.press(toggle);
     expect(await view.findByText('Go online to save notification preferences.')).toBeTruthy();

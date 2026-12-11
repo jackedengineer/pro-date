@@ -96,9 +96,7 @@ export async function openChatStorage(owner: string, subject?: string): Promise<
     return job;
   };
   await write(async (tx) => {
-    for (const table of tables) {
-      await tx.runAsync(`DELETE FROM ${table} WHERE owner <> ?`, owner);
-    }
+    for (const table of tables) await tx.runAsync(`DELETE FROM ${table} WHERE owner <> ?`, owner);
     if (subject !== undefined)
       await tx.runAsync(
         'INSERT OR REPLACE INTO chat_account(subject,owner) VALUES (?,?)',
@@ -118,21 +116,17 @@ export async function openChatStorage(owner: string, subject?: string): Promise<
       owner,
     );
   });
-  const clear = async (tx: SQLite.SQLiteDatabase, id: string) => {
-    for (const table of ['chat_context', 'chat_features'])
-      await tx.runAsync(`DELETE FROM ${table} WHERE owner = ? AND conversation_id = ?`, owner, id);
-    await tx.runAsync(
-      'DELETE FROM chat_messages WHERE owner = ? AND conversation_id = ?',
-      owner,
-      id,
-    );
-    await tx.runAsync(
-      'DELETE FROM chat_outgoing WHERE owner = ? AND conversation_id = ?',
-      owner,
-      id,
-    );
-    await tx.runAsync('DELETE FROM chat_conversations WHERE owner = ? AND id = ?', owner, id);
-  };
+  const saveConversations: ChatStorage['saveConversations'] = (conversations) =>
+    write(async (tx) => {
+      for (const conversation of conversations)
+        await tx.runAsync(
+          'INSERT OR REPLACE INTO chat_conversations(owner,id,summary,updated_at) VALUES (?,?,?,?)',
+          owner,
+          conversation.id,
+          JSON.stringify(conversation),
+          Date.now(),
+        );
+    });
   return {
     async read(id) {
       await writes;
@@ -179,27 +173,8 @@ export async function openChatStorage(owner: string, subject?: string): Promise<
           features === null ? null : cached(chatCapabilitiesSchema, features.capabilities),
       };
     },
-    saveConversation: (conversation) =>
-      write(async (tx) => {
-        await tx.runAsync(
-          'INSERT OR REPLACE INTO chat_conversations(owner,id,summary,updated_at) VALUES (?,?,?,?)',
-          owner,
-          conversation.id,
-          JSON.stringify(conversation),
-          Date.now(),
-        );
-      }),
-    saveConversations: (conversations) =>
-      write(async (tx) => {
-        for (const conversation of conversations)
-          await tx.runAsync(
-            'INSERT OR REPLACE INTO chat_conversations(owner,id,summary,updated_at) VALUES (?,?,?,?)',
-            owner,
-            conversation.id,
-            JSON.stringify(conversation),
-            Date.now(),
-          );
-      }),
+    saveConversation: (conversation) => saveConversations([conversation]),
+    saveConversations,
     async cachedConversations() {
       await writes;
       if (closed) return [];
@@ -308,7 +283,16 @@ export async function openChatStorage(owner: string, subject?: string): Promise<
       write(async (tx) => {
         await tx.runAsync('DELETE FROM chat_outgoing WHERE owner = ? AND client_id = ?', owner, id);
       }),
-    clear: (id) => write((tx) => clear(tx, id)),
+    clear: (id) =>
+      write(async (tx) => {
+        for (const table of ['chat_context', 'chat_features', 'chat_messages', 'chat_outgoing'])
+          await tx.runAsync(
+            `DELETE FROM ${table} WHERE owner = ? AND conversation_id = ?`,
+            owner,
+            id,
+          );
+        await tx.runAsync('DELETE FROM chat_conversations WHERE owner = ? AND id = ?', owner, id);
+      }),
     async pendingIds() {
       await writes;
       if (closed) return [];

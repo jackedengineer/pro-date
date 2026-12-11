@@ -33,15 +33,16 @@ jest.mock('react-native-reanimated', () => {
     useAnimatedStyle: (factory: () => object) => factory(),
   };
 });
+const swipeable = (messageId: string, onReply: () => void, reducedMotion = false) => (
+  <SwipeToReply messageId={messageId} onReply={onReply} reducedMotion={reducedMotion}>
+    <Text>hello</Text>
+  </SwipeToReply>
+);
 describe('reply gesture boundary', () => {
   beforeEach(() => jest.clearAllMocks());
   it('bounds right swipes and resets reused cells without changing message identity', async () => {
     const reply = jest.fn();
-    const view = await render(
-      <SwipeToReply messageId="first" onReply={reply} reducedMotion={false}>
-        <Text>hello</Text>
-      </SwipeToReply>,
-    );
+    const view = await render(swipeable('first', reply));
     expect(view.getByTestId('swipe').props).toMatchObject({
       overshootLeft: false,
       leftThreshold: 44,
@@ -50,11 +51,7 @@ describe('reply gesture boundary', () => {
     await fireEvent(view.getByTestId('swipe'), 'swipeableOpen', 'left');
     expect(reply).toHaveBeenCalledWith('first');
     expect(mockClose).toHaveBeenCalledTimes(1);
-    await view.rerender(
-      <SwipeToReply messageId="second" onReply={reply} reducedMotion>
-        <Text>next</Text>
-      </SwipeToReply>,
-    );
+    await view.rerender(swipeable('second', reply, true));
     expect(mockReset).toHaveBeenCalledTimes(2);
     await fireEvent(view.getByTestId('swipe'), 'swipeableOpen', 'left');
     expect(reply).toHaveBeenLastCalledWith('second');
@@ -62,11 +59,7 @@ describe('reply gesture boundary', () => {
   });
 
   it('renders the mounted reply icon fully transparent while the row is at rest', async () => {
-    const view = await render(
-      <SwipeToReply messageId="first" onReply={jest.fn()} reducedMotion={false}>
-        <Text>hello</Text>
-      </SwipeToReply>,
-    );
+    const view = await render(swipeable('first', jest.fn()));
     const action = view.getByTestId('swipe-reply-action', {
       // The decorative action is hidden from assistive technology, like the native row.
       includeHiddenElements: true,

@@ -23,12 +23,12 @@ export interface CachedThread {
 }
 export interface ChatStorage {
   read(this: void, id: string): Promise<CachedThread>;
-  saveConversation(conversation: Conversation): Promise<void>;
+  saveConversation(this: void, conversation: Conversation): Promise<void>;
   saveConversations(conversations: Conversation[]): Promise<void>;
   cachedConversations(): Promise<Conversation[]>;
   saveMessages(id: string, messages: Message[]): Promise<void>;
   saveCapabilities(id: string, capabilities: ChatCapabilities): Promise<void>;
-  saveContexts(id: string, contexts: MessageContext[]): Promise<void>;
+  saveContexts(this: void, id: string, contexts: MessageContext[]): Promise<void>;
   enqueue(message: OutgoingMessage): Promise<void>;
   setFailure(clientId: string, failure: string | null): Promise<void>;
   remove(clientId: string): Promise<void>;
