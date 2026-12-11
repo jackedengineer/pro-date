@@ -7,7 +7,7 @@ describe('<PhoneEntryScreen />', () => {
     const onBack = jest.fn();
     const onContinue = jest.fn();
     const view = await render(
-      <PhoneEntryScreen onBack={onBack} onContinue={onContinue} onUseEmail={jest.fn()} />,
+      <PhoneEntryScreen onBack={onBack} onContinue={onContinue} onSwitchMethod={jest.fn()} />,
     );
     const continueButton = view.getByRole('button', { name: 'Continue' });
 
@@ -24,7 +24,7 @@ describe('<PhoneEntryScreen />', () => {
   it('keeps continuation disabled for an invalid number', async () => {
     const onContinue = jest.fn();
     const view = await render(
-      <PhoneEntryScreen onBack={jest.fn()} onContinue={onContinue} onUseEmail={jest.fn()} />,
+      <PhoneEntryScreen onBack={jest.fn()} onContinue={onContinue} onSwitchMethod={jest.fn()} />,
     );
 
     await fireEvent.changeText(view.getByLabelText('Phone number'), '123');
@@ -40,7 +40,7 @@ describe('<PhoneEntryScreen />', () => {
         isSubmitting
         onBack={jest.fn()}
         onContinue={jest.fn()}
-        onUseEmail={jest.fn()}
+        onSwitchMethod={jest.fn()}
       />,
     );
 
@@ -49,13 +49,17 @@ describe('<PhoneEntryScreen />', () => {
   });
 
   it('offers email authentication as an alternative', async () => {
-    const onUseEmail = jest.fn();
+    const onSwitchMethod = jest.fn();
     const view = await render(
-      <PhoneEntryScreen onBack={jest.fn()} onContinue={jest.fn()} onUseEmail={onUseEmail} />,
+      <PhoneEntryScreen
+        onBack={jest.fn()}
+        onContinue={jest.fn()}
+        onSwitchMethod={onSwitchMethod}
+      />,
     );
 
     await fireEvent.press(view.getByRole('button', { name: 'Use email instead' }));
 
-    expect(onUseEmail).toHaveBeenCalledTimes(1);
+    expect(onSwitchMethod).toHaveBeenCalledTimes(1);
   });
 });

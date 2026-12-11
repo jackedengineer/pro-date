@@ -7,21 +7,21 @@ interface ClerkSignInOtpBase {
   readonly status: string | null;
 }
 
-export interface ClerkPhoneSignInOtp extends ClerkSignInOtpBase {
+interface ClerkPhoneSignInOtp extends ClerkSignInOtpBase {
   phoneCode: {
     sendCode: (params?: { channel: 'sms' }) => ClerkOperationResult;
     verifyCode: (params: { code: string }) => ClerkOperationResult;
   };
 }
 
-export interface ClerkEmailSignInOtp extends ClerkSignInOtpBase {
+interface ClerkEmailSignInOtp extends ClerkSignInOtpBase {
   emailCode: {
     sendCode: () => ClerkOperationResult;
     verifyCode: (params: { code: string }) => ClerkOperationResult;
   };
 }
 
-export interface ClerkSignUpTransfer {
+interface ClerkSignUpTransfer {
   create: (params: { transfer: true }) => ClerkOperationResult;
   finalize: () => ClerkOperationResult;
   readonly status: string | null;
@@ -50,23 +50,10 @@ function getClerkErrorCode(error: unknown): string | null {
     return null;
   }
 
-  const errors = error['errors'];
+  const nested: unknown = Array.isArray(error['errors']) ? error['errors'][0] : undefined;
+  const codes = [isUnknownRecord(nested) ? nested['code'] : undefined, error['code']];
 
-  if (Array.isArray(errors) && errors.length > 0) {
-    const firstError: unknown = errors[0];
-
-    if (isUnknownRecord(firstError)) {
-      const nestedCode = firstError['code'];
-
-      if (typeof nestedCode === 'string') {
-        return nestedCode;
-      }
-    }
-  }
-
-  const directCode = error['code'];
-
-  return typeof directCode === 'string' ? directCode : null;
+  return codes.find((code) => typeof code === 'string') ?? null;
 }
 
 export function getSafeAuthErrorDiagnostic(error: unknown): {
@@ -124,134 +111,67 @@ export function getSafeAuthErrorMessage(
   }
 }
 
-export async function requestPhoneCode(
-  signIn: ClerkPhoneSignInOtp,
-  phoneNumber: string,
-): Promise<AuthResult> {
+interface CodeChannel {
+  send: () => ClerkOperationResult;
+  verify: (code: string) => ClerkOperationResult;
+}
+
+function toAuthResult({ error }: { error: unknown }): AuthResult {
+  return error === null ? { ok: true } : { error, ok: false };
+}
+
+async function attempt(run: () => Promise<AuthResult>): Promise<AuthResult> {
   try {
-    const createResult = await signIn.create({
-      identifier: phoneNumber,
-      signUpIfMissing: true,
-    });
-
-    if (createResult.error !== null) {
-      return { error: createResult.error, ok: false };
-    }
-
-    const sendResult = await signIn.phoneCode.sendCode({ channel: 'sms' });
-
-    return sendResult.error === null ? { ok: true } : { error: sendResult.error, ok: false };
+    return await run();
   } catch (error) {
     return { error, ok: false };
   }
 }
 
-export async function requestEmailCode(
-  signIn: ClerkEmailSignInOtp,
-  emailAddress: string,
-): Promise<AuthResult> {
-  try {
-    const createResult = await signIn.create({
-      identifier: emailAddress,
-      signUpIfMissing: true,
-    });
-
-    if (createResult.error !== null) {
-      return { error: createResult.error, ok: false };
-    }
-
-    const sendResult = await signIn.emailCode.sendCode();
-
-    return sendResult.error === null ? { ok: true } : { error: sendResult.error, ok: false };
-  } catch (error) {
-    return { error, ok: false };
-  }
-}
-
-export async function resendPhoneCode(signIn: ClerkPhoneSignInOtp): Promise<AuthResult> {
-  try {
-    const sendResult = await signIn.phoneCode.sendCode({ channel: 'sms' });
-
-    return sendResult.error === null ? { ok: true } : { error: sendResult.error, ok: false };
-  } catch (error) {
-    return { error, ok: false };
-  }
-}
-
-export async function resendEmailCode(signIn: ClerkEmailSignInOtp): Promise<AuthResult> {
-  try {
-    const sendResult = await signIn.emailCode.sendCode();
-
-    return sendResult.error === null ? { ok: true } : { error: sendResult.error, ok: false };
-  } catch (error) {
-    return { error, ok: false };
-  }
-}
-
-async function completeCodeVerification(
+/** Finalizes the sign-in, or the sign-up that Clerk asks for when the account is new. */
+async function completeVerification(
   signIn: ClerkSignInOtpBase,
   signUp: ClerkSignUpTransfer,
-  verificationResult: { error: unknown },
+  verified: { error: unknown },
 ): Promise<AuthResult> {
-  if (getClerkErrorCode(verificationResult.error) === 'sign_up_if_missing_transfer') {
-    const transferResult = await signUp.create({ transfer: true });
+  const isNewAccount = getClerkErrorCode(verified.error) === 'sign_up_if_missing_transfer';
+  const { error } = isNewAccount ? await signUp.create({ transfer: true }) : verified;
 
-    if (transferResult.error !== null) {
-      return { error: transferResult.error, ok: false };
-    }
-
-    if (signUp.status === 'missing_requirements') {
-      return { kind: 'missing_requirements', ok: false };
-    }
-
-    if (signUp.status !== 'complete') {
-      return { kind: 'unsupported_state', ok: false };
-    }
-
-    const finalizeResult = await signUp.finalize();
-
-    return finalizeResult.error === null
-      ? { ok: true }
-      : { error: finalizeResult.error, ok: false };
-  }
-
-  if (verificationResult.error !== null) {
-    return { error: verificationResult.error, ok: false };
-  }
-
-  if (signIn.status !== 'complete') {
-    return { kind: 'unsupported_state', ok: false };
-  }
-
-  const finalizeResult = await signIn.finalize();
-
-  return finalizeResult.error === null ? { ok: true } : { error: finalizeResult.error, ok: false };
-}
-
-export async function verifyPhoneCode(
-  signIn: ClerkPhoneSignInOtp,
-  signUp: ClerkSignUpTransfer,
-  code: string,
-): Promise<AuthResult> {
-  try {
-    const verificationResult = await signIn.phoneCode.verifyCode({ code });
-
-    return await completeCodeVerification(signIn, signUp, verificationResult);
-  } catch (error) {
+  if (error !== null) {
     return { error, ok: false };
   }
-}
 
-export async function verifyEmailCode(
-  signIn: ClerkEmailSignInOtp,
-  signUp: ClerkSignUpTransfer,
-  code: string,
-): Promise<AuthResult> {
-  try {
-    const verificationResult = await signIn.emailCode.verifyCode({ code });
+  const session = isNewAccount ? signUp : signIn;
 
-    return await completeCodeVerification(signIn, signUp, verificationResult);
-  } catch (error) {
-    return { error, ok: false };
+  if (isNewAccount && signUp.status === 'missing_requirements') {
+    return { kind: 'missing_requirements', ok: false };
   }
+
+  return session.status === 'complete'
+    ? toAuthResult(await session.finalize())
+    : { kind: 'unsupported_state', ok: false };
 }
+
+function createOtp<SignIn extends ClerkSignInOtpBase>(channel: (signIn: SignIn) => CodeChannel) {
+  return {
+    request: (signIn: SignIn, identifier: string) =>
+      attempt(async () => {
+        const created = await signIn.create({ identifier, signUpIfMissing: true });
+
+        return toAuthResult(created.error === null ? await channel(signIn).send() : created);
+      }),
+    resend: (signIn: SignIn) => attempt(async () => toAuthResult(await channel(signIn).send())),
+    verify: (signIn: SignIn, signUp: ClerkSignUpTransfer, code: string) =>
+      attempt(async () => completeVerification(signIn, signUp, await channel(signIn).verify(code))),
+  };
+}
+
+export const phoneOtp = createOtp(({ phoneCode }: ClerkPhoneSignInOtp) => ({
+  send: () => phoneCode.sendCode({ channel: 'sms' }),
+  verify: (code) => phoneCode.verifyCode({ code }),
+}));
+
+export const emailOtp = createOtp(({ emailCode }: ClerkEmailSignInOtp) => ({
+  send: () => emailCode.sendCode(),
+  verify: (code) => emailCode.verifyCode({ code }),
+}));

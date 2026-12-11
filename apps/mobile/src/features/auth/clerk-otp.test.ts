@@ -1,13 +1,9 @@
 import {
+  emailOtp,
   getSafeAuthErrorDiagnostic,
   getSafeAuthErrorMessage,
   isIndianE164PhoneNumber,
-  requestEmailCode,
-  requestPhoneCode,
-  resendEmailCode,
-  resendPhoneCode,
-  verifyEmailCode,
-  verifyPhoneCode,
+  phoneOtp,
 } from './clerk-otp';
 
 function clerkError(code: string): unknown {
@@ -23,199 +19,104 @@ describe('isIndianE164PhoneNumber', () => {
   });
 });
 
-describe('requestPhoneCode', () => {
-  it('requests a privacy-preserving sign-in-or-sign-up SMS code', async () => {
-    const signIn = {
-      create: jest.fn().mockResolvedValue({ error: null }),
-      phoneCode: {
-        sendCode: jest.fn().mockResolvedValue({ error: null }),
-        verifyCode: jest.fn(),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
+/** A pending Clerk sign-in whose operations succeed unless a test says otherwise. */
+function pendingSignIn(overrides: { create?: jest.Mock; verifyCode?: jest.Mock } = {}) {
+  const succeed = () => jest.fn().mockResolvedValue({ error: null });
+  const code = { sendCode: succeed(), verifyCode: overrides.verifyCode ?? succeed() };
 
-    await expect(requestPhoneCode(signIn, '+919876543210')).resolves.toEqual({ ok: true });
-    expect(signIn.create).toHaveBeenCalledWith({
-      identifier: '+919876543210',
-      signUpIfMissing: true,
-    });
-    expect(signIn.phoneCode.sendCode).toHaveBeenCalledWith({ channel: 'sms' });
+  return {
+    create: overrides.create ?? succeed(),
+    emailCode: code,
+    finalize: succeed(),
+    phoneCode: code,
+    reset: jest.fn(),
+    sendCode: code.sendCode,
+    status: 'needs_first_factor',
+  };
+}
+
+/** A sign-up that reaches `status` once the verified sign-in is transferred to it. */
+function pendingSignUp(status: string) {
+  const signUp = {
+    create: jest.fn().mockImplementation(() => {
+      signUp.status = status;
+      return Promise.resolve({ error: null });
+    }),
+    finalize: jest.fn().mockResolvedValue({ error: null }),
+    status: 'missing_requirements',
+  };
+
+  return signUp;
+}
+
+describe.each([
+  { account: 'number', identifier: '+919876543210', kind: 'Phone', medium: 'SMS', otp: phoneOtp },
+  {
+    account: 'email',
+    identifier: 'priya@example.com',
+    kind: 'Email',
+    medium: 'email',
+    otp: emailOtp,
+  },
+])('$kind codes', ({ account, identifier, kind, medium, otp }) => {
+  const sendArguments = kind === 'Phone' ? [{ channel: 'sms' }] : [];
+
+  it(`requests a privacy-preserving sign-in-or-sign-up ${medium} code`, async () => {
+    const signIn = pendingSignIn();
+
+    await expect(otp.request(signIn, identifier)).resolves.toEqual({ ok: true });
+    expect(signIn.create).toHaveBeenCalledWith({ identifier, signUpIfMissing: true });
+    expect(signIn.sendCode).toHaveBeenCalledWith(...sendArguments);
   });
 
-  it('does not send an SMS when Clerk rejects the sign-in attempt', async () => {
-    const error = clerkError('form_phone_number_invalid');
-    const signIn = {
-      create: jest.fn().mockResolvedValue({ error }),
-      phoneCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn(),
-      },
-      status: null,
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
-
-    await expect(requestPhoneCode(signIn, '+919876543210')).resolves.toEqual({
-      error,
-      ok: false,
-    });
-    expect(signIn.phoneCode.sendCode).not.toHaveBeenCalled();
-  });
-});
-
-describe('requestEmailCode', () => {
-  it('requests a privacy-preserving sign-in-or-sign-up email code', async () => {
-    const signIn = {
-      create: jest.fn().mockResolvedValue({ error: null }),
-      emailCode: {
-        sendCode: jest.fn().mockResolvedValue({ error: null }),
-        verifyCode: jest.fn(),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
-
-    await expect(requestEmailCode(signIn, 'priya@example.com')).resolves.toEqual({ ok: true });
-    expect(signIn.create).toHaveBeenCalledWith({
-      identifier: 'priya@example.com',
-      signUpIfMissing: true,
-    });
-    expect(signIn.emailCode.sendCode).toHaveBeenCalledWith();
-  });
-
-  it('does not send an email when Clerk rejects the sign-in attempt', async () => {
+  it(`does not send an ${medium} when Clerk rejects the sign-in attempt`, async () => {
     const error = clerkError('form_identifier_invalid');
-    const signIn = {
-      create: jest.fn().mockResolvedValue({ error }),
-      emailCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn(),
-      },
-      status: null,
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
+    const signIn = pendingSignIn({ create: jest.fn().mockResolvedValue({ error }) });
 
-    await expect(requestEmailCode(signIn, 'priya@example.com')).resolves.toEqual({
-      error,
-      ok: false,
-    });
-    expect(signIn.emailCode.sendCode).not.toHaveBeenCalled();
+    await expect(otp.request(signIn, identifier)).resolves.toEqual({ error, ok: false });
+    expect(signIn.sendCode).not.toHaveBeenCalled();
   });
-});
 
-describe('resendPhoneCode', () => {
   it('reuses the active verification attempt instead of recreating the sign-in', async () => {
-    const signIn = {
-      create: jest.fn(),
-      phoneCode: {
-        sendCode: jest.fn().mockResolvedValue({ error: null }),
-        verifyCode: jest.fn(),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
+    const signIn = pendingSignIn();
 
-    await expect(resendPhoneCode(signIn)).resolves.toEqual({ ok: true });
-    expect(signIn.phoneCode.sendCode).toHaveBeenCalledWith({ channel: 'sms' });
+    await expect(otp.resend(signIn)).resolves.toEqual({ ok: true });
+    expect(signIn.sendCode).toHaveBeenCalledWith(...sendArguments);
     expect(signIn.create).not.toHaveBeenCalled();
   });
-});
 
-describe('resendEmailCode', () => {
-  it('reuses the active verification attempt instead of recreating the sign-in', async () => {
-    const signIn = {
-      create: jest.fn(),
-      emailCode: {
-        sendCode: jest.fn().mockResolvedValue({ error: null }),
-        verifyCode: jest.fn(),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
-
-    await expect(resendEmailCode(signIn)).resolves.toEqual({ ok: true });
-    expect(signIn.emailCode.sendCode).toHaveBeenCalledWith();
-    expect(signIn.create).not.toHaveBeenCalled();
-  });
-});
-
-describe('verifyPhoneCode', () => {
   it('finalizes an existing user sign-in after successful verification', async () => {
-    const signIn = {
-      create: jest.fn(),
-      phoneCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn().mockImplementation(() => {
-          signIn.status = 'complete';
-          return Promise.resolve({ error: null });
-        }),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn().mockResolvedValue({ error: null }),
-      reset: jest.fn(),
-    };
-    const signUp = {
-      create: jest.fn(),
-      finalize: jest.fn(),
-      status: null,
-    };
+    const signIn = pendingSignIn({
+      verifyCode: jest.fn().mockImplementation(() => {
+        signIn.status = 'complete';
+        return Promise.resolve({ error: null });
+      }),
+    });
+    const signUp = pendingSignUp('complete');
 
-    await expect(verifyPhoneCode(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
+    await expect(otp.verify(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
     expect(signIn.finalize).toHaveBeenCalledTimes(1);
     expect(signUp.create).not.toHaveBeenCalled();
   });
 
-  it('transfers a verified unknown number to sign-up and finalizes its session', async () => {
-    const transferRequired = { code: 'sign_up_if_missing_transfer' };
-    const signIn = {
-      create: jest.fn(),
-      phoneCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn().mockResolvedValue({ error: transferRequired }),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
-    const signUp = {
-      create: jest.fn().mockImplementation(() => {
-        signUp.status = 'complete';
-        return Promise.resolve({ error: null });
-      }),
-      finalize: jest.fn().mockResolvedValue({ error: null }),
-      status: 'missing_requirements',
-    };
+  it(`transfers a verified unknown ${account} to sign-up and finalizes its session`, async () => {
+    const error = { code: 'sign_up_if_missing_transfer' };
+    const signIn = pendingSignIn({ verifyCode: jest.fn().mockResolvedValue({ error }) });
+    const signUp = pendingSignUp('complete');
 
-    await expect(verifyPhoneCode(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
+    await expect(otp.verify(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
     expect(signUp.create).toHaveBeenCalledWith({ transfer: true });
     expect(signUp.finalize).toHaveBeenCalledTimes(1);
   });
+});
 
+describe('verifyPhoneCode', () => {
   it('returns a recoverable state when Clerk requires account fields not owned by auth', async () => {
-    const transferRequired = clerkError('sign_up_if_missing_transfer');
-    const signIn = {
-      create: jest.fn(),
-      phoneCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn().mockResolvedValue({ error: transferRequired }),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
-    const signUp = {
-      create: jest.fn().mockResolvedValue({ error: null }),
-      finalize: jest.fn(),
-      status: 'missing_requirements',
-    };
+    const error = clerkError('sign_up_if_missing_transfer');
+    const signIn = pendingSignIn({ verifyCode: jest.fn().mockResolvedValue({ error }) });
+    const signUp = pendingSignUp('missing_requirements');
 
-    await expect(verifyPhoneCode(signIn, signUp, '123456')).resolves.toEqual({
+    await expect(phoneOtp.verify(signIn, signUp, '123456')).resolves.toEqual({
       kind: 'missing_requirements',
       ok: false,
     });
@@ -224,83 +125,16 @@ describe('verifyPhoneCode', () => {
 });
 
 describe('verifyEmailCode', () => {
-  it('finalizes an existing user sign-in after successful verification', async () => {
-    const signIn = {
-      create: jest.fn(),
-      emailCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn().mockImplementation(() => {
-          signIn.status = 'complete';
-          return Promise.resolve({ error: null });
-        }),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn().mockResolvedValue({ error: null }),
-      reset: jest.fn(),
-    };
-    const signUp = {
-      create: jest.fn(),
-      finalize: jest.fn(),
-      status: null,
-    };
-
-    await expect(verifyEmailCode(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
-    expect(signIn.finalize).toHaveBeenCalledTimes(1);
-    expect(signUp.create).not.toHaveBeenCalled();
-  });
-
-  it('transfers a verified unknown email to sign-up and finalizes its session', async () => {
-    const signIn = {
-      create: jest.fn(),
-      emailCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn().mockResolvedValue({ error: { code: 'sign_up_if_missing_transfer' } }),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
-    };
-    const signUp = {
-      create: jest.fn().mockImplementation(() => {
-        signUp.status = 'complete';
-        return Promise.resolve({ error: null });
-      }),
-      finalize: jest.fn().mockResolvedValue({ error: null }),
-      status: 'missing_requirements',
-    };
-
-    await expect(verifyEmailCode(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
-    expect(signUp.create).toHaveBeenCalledWith({ transfer: true });
-    expect(signUp.finalize).toHaveBeenCalledTimes(1);
-  });
-
   it('uses the nested Clerk API error code when the response wrapper has a generic code', async () => {
-    const signIn = {
-      create: jest.fn(),
-      emailCode: {
-        sendCode: jest.fn(),
-        verifyCode: jest.fn().mockResolvedValue({
-          error: {
-            code: 'api_response_error',
-            errors: [{ code: 'sign_up_if_missing_transfer' }],
-            status: 404,
-          },
-        }),
-      },
-      status: 'needs_first_factor',
-      finalize: jest.fn(),
-      reset: jest.fn(),
+    const error = {
+      code: 'api_response_error',
+      errors: [{ code: 'sign_up_if_missing_transfer' }],
+      status: 404,
     };
-    const signUp = {
-      create: jest.fn().mockImplementation(() => {
-        signUp.status = 'complete';
-        return Promise.resolve({ error: null });
-      }),
-      finalize: jest.fn().mockResolvedValue({ error: null }),
-      status: 'missing_requirements',
-    };
+    const signIn = pendingSignIn({ verifyCode: jest.fn().mockResolvedValue({ error }) });
+    const signUp = pendingSignUp('complete');
 
-    await expect(verifyEmailCode(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
+    await expect(emailOtp.verify(signIn, signUp, '123456')).resolves.toEqual({ ok: true });
     expect(signUp.create).toHaveBeenCalledWith({ transfer: true });
     expect(signUp.finalize).toHaveBeenCalledTimes(1);
   });

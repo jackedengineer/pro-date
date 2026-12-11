@@ -1,143 +1,53 @@
-import { useMemo, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
-import { BackIcon } from '../../components/back-icon';
-import { FormScrollView } from '../../components/form-scroll-view';
-import { IconButton } from '../../components/icon-button';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
+import { StyleSheet, TextInput, View } from 'react-native';
 
-import { AppButton } from '../../components/app-button';
 import { AppText } from '../../components/app-text';
-import { Screen } from '../../components/screen';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
-import { AuthMethodSwitch } from './auth-method-switch';
-
-interface PhoneEntryScreenProps {
-  errorMessage?: string | null;
-  isSubmitting?: boolean;
-  onBack: () => void;
-  onContinue: (phoneNumber: string) => void;
-  onUseEmail: () => void;
-}
+import { IdentifierEntryScreen, type IdentifierEntryProps } from './identifier-entry-screen';
 
 function toIndianE164(value: string): string | null {
   const phoneNumber = parsePhoneNumberFromString(value, 'IN');
 
-  if (phoneNumber?.country !== 'IN' || !phoneNumber.isValid()) {
-    return null;
-  }
-
-  return phoneNumber.number;
+  return phoneNumber?.country === 'IN' && phoneNumber.isValid() ? phoneNumber.number : null;
 }
 
-export function PhoneEntryScreen({
-  errorMessage = null,
-  isSubmitting = false,
-  onBack,
-  onContinue,
-  onUseEmail,
-}: PhoneEntryScreenProps) {
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const e164PhoneNumber = useMemo(() => toIndianE164(phoneNumber), [phoneNumber]);
-
-  const continueWithPhoneNumber = () => {
-    if (e164PhoneNumber !== null && !isSubmitting) {
-      onContinue(e164PhoneNumber);
-    }
-  };
-
+export function PhoneEntryScreen(props: IdentifierEntryProps) {
   return (
-    <Screen style={styles.screen}>
-      <FormScrollView
-        footer={
-          <>
-            <AuthMethodSwitch
-              disabled={isSubmitting}
-              label="Use email instead"
-              onPress={onUseEmail}
-            />
-            <AppButton
-              accessibilityLabel={isSubmitting ? 'Sending code' : 'Continue'}
-              disabled={e164PhoneNumber === null || isSubmitting}
-              label={isSubmitting ? 'Sending code…' : 'Continue'}
-              loading={isSubmitting}
-              onPress={continueWithPhoneNumber}
-            />
-          </>
-        }
-      >
-        <IconButton
-          label="Go back"
-          icon={BackIcon}
-          onPress={onBack}
-          style={{ alignSelf: 'flex-start' }}
-        />
-
-        <View style={styles.content}>
-          <AppText variant="eyebrow">Your account</AppText>
-          <AppText variant="display">What’s your number?</AppText>
-          <AppText style={styles.supportingText}>
-            We’ll text you a one-time code. Your number is never shown on your profile.
-          </AppText>
-
-          <View style={styles.fieldGroup}>
-            <AppText variant="button">Phone number</AppText>
-            <View style={styles.phoneField}>
-              <View style={styles.countryCode}>
-                <AppText variant="button">+91</AppText>
-              </View>
-              <TextInput
-                accessibilityHint="Enter a ten digit Indian mobile number"
-                accessibilityLabel="Phone number"
-                autoComplete="tel"
-                autoFocus
-                editable={!isSubmitting}
-                keyboardType="phone-pad"
-                maxLength={16}
-                onChangeText={setPhoneNumber}
-                onSubmitEditing={continueWithPhoneNumber}
-                placeholder="98765 43210"
-                placeholderTextColor={colors.muted}
-                returnKeyType="done"
-                style={styles.input}
-                textContentType="telephoneNumber"
-                value={phoneNumber}
-              />
-            </View>
-            {errorMessage === null ? null : (
-              <View accessible accessibilityRole="alert" style={styles.errorMessage}>
-                <AppText style={styles.errorText}>{errorMessage}</AppText>
-              </View>
-            )}
-            <AppText variant="caption">Standard messaging rates may apply.</AppText>
+    <IdentifierEntryScreen
+      {...props}
+      fieldLabel="Phone number"
+      note="Standard messaging rates may apply."
+      parse={toIndianE164}
+      renderField={(field) => (
+        <View style={styles.phoneField}>
+          <View style={styles.countryCode}>
+            <AppText variant="button">+91</AppText>
           </View>
+          <TextInput
+            {...field}
+            accessibilityHint="Enter a ten digit Indian mobile number"
+            autoComplete="tel"
+            keyboardType="phone-pad"
+            maxLength={16}
+            placeholder="98765 43210"
+            style={styles.input}
+            textContentType="telephoneNumber"
+          />
         </View>
-      </FormScrollView>
-    </Screen>
+      )}
+      supportingText="We’ll text you a one-time code. Your number is never shown on your profile."
+      switchLabel="Use email instead"
+      title="What’s your number?"
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    gap: spacing.md,
-    marginTop: spacing.sm,
-  },
   countryCode: {
     borderRightColor: colors.border,
     borderRightWidth: 1,
     justifyContent: 'center',
     paddingHorizontal: spacing.md,
-  },
-  fieldGroup: {
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-  },
-  errorMessage: {
-    backgroundColor: colors.dangerSoft,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  errorText: {
-    color: colors.danger,
   },
   input: {
     color: colors.ink,
@@ -154,13 +64,5 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexDirection: 'row',
     minHeight: 60,
-  },
-  screen: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  supportingText: {
-    color: colors.muted,
-    maxWidth: 330,
   },
 });
